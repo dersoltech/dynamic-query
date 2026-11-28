@@ -21,7 +21,7 @@
 
     <properties>
         <!-- Base version; the active profile supplies ${changelist} (-SNAPSHOT or empty). -->
-        <revision>1.1</revision>
+        <revision>1.1.1</revision>
         <license.year>2026</license.year>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
