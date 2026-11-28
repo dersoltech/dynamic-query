@@ -21,6 +21,7 @@ import com.dersoltech.dynamicquery.clauses.OrderByClause;
 import com.dersoltech.dynamicquery.clauses.WhereClause;
 import com.dersoltech.dynamicquery.enums.JoinType;
 import com.dersoltech.dynamicquery.enums.OrderDirection;
+import com.dersoltech.dynamicquery.enums.SqlDialect;
 import com.dersoltech.dynamicquery.enums.WhereType;
 import com.dersoltech.dynamicquery.util.ModelInspector;
 import com.dersoltech.dynamicquery.util.SqlFormatter;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.StringJoiner;
 
 /**
@@ -58,6 +60,7 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
     private final List<OrderByClause> orders   = new ArrayList<>();
     private       Integer             limitVal  = null;
     private       Integer             offsetVal = null;
+    private       SqlDialect          dialect   = SqlDialect.GENERIC;
 
     // -------------------------------------------------------------------------
     // Soft-delete state
@@ -427,6 +430,20 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
         return this;
     }
 
+    /**
+     * Sets the SQL dialect used to render the LIMIT / OFFSET clause.
+     * Defaults to {@link SqlDialect#GENERIC}. See {@link SqlDialect} for the
+     * syntax each dialect produces.
+     *
+     * @param dialect the target dialect
+     * @return this builder
+     * @throws NullPointerException if {@code dialect} is null
+     */
+    public QueryBuilder dialect(SqlDialect dialect) {
+        this.dialect = Objects.requireNonNull(dialect, "dialect");
+        return this;
+    }
+
     // =========================================================================
     // SQL generation
     // =========================================================================
@@ -437,6 +454,8 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
      * not consumed.
      *
      * @return the SQL string
+     * @throws IllegalStateException if the dialect is {@link SqlDialect#SQL_SERVER}
+     *                               and a limit or offset is set without an ORDER BY
      */
     public String sql() {
         StringBuilder sb = new StringBuilder();
@@ -447,8 +466,7 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
         buildGroupBy(sb);
         buildHaving(sb, null);
         buildOrderBy(sb);
-        buildLimit(sb);
-        buildOffset(sb);
+        buildPagination(sb);
         return sb.toString();
     }
 
@@ -465,6 +483,8 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
      * ordered left-to-right, matching placeholder positions exactly.
      *
      * @return the SQL and its parameters
+     * @throws IllegalStateException if the dialect is {@link SqlDialect#SQL_SERVER}
+     *                               and a limit or offset is set without an ORDER BY
      */
     public ParameterizedQuery parameterizedSql() {
         List<Object> params = new ArrayList<>();
@@ -476,8 +496,7 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
         buildGroupBy(sb);
         buildHaving(sb, params);
         buildOrderBy(sb);
-        buildLimit(sb);
-        buildOffset(sb);
+        buildPagination(sb);
         return new ParameterizedQuery(sb.toString(), Collections.unmodifiableList(params));
     }
 
@@ -554,11 +573,35 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
         sb.append(" ORDER BY ").append(joiner);
     }
 
-    private void buildLimit(StringBuilder sb) {
-        if (limitVal != null) sb.append(" LIMIT ").append(limitVal);
+    /** MySQL/MariaDB's documented "no limit" value (2^64 - 1). */
+    private static final String MYSQL_MAX_ROWS = "18446744073709551615";
+
+    private void buildPagination(StringBuilder sb) {
+        if (limitVal == null && offsetVal == null) return;
+        switch (dialect) {
+            case GENERIC, POSTGRESQL, H2 -> appendLimitOffset(sb, limitVal);
+            // MySQL, MariaDB and SQLite reject OFFSET without LIMIT
+            case MYSQL, MARIADB -> appendLimitOffset(sb, limitVal != null ? limitVal : MYSQL_MAX_ROWS);
+            case SQLITE         -> appendLimitOffset(sb, limitVal != null ? limitVal : "-1");
+            case SQL_STANDARD, ORACLE -> appendOffsetFetch(sb, offsetVal, limitVal);
+            case SQL_SERVER -> {
+                if (orders.isEmpty()) {
+                    throw new IllegalStateException(
+                            "SQL Server requires ORDER BY when using LIMIT or OFFSET");
+                }
+                // SQL Server only accepts FETCH after an OFFSET clause
+                appendOffsetFetch(sb, offsetVal != null ? offsetVal : 0, limitVal);
+            }
+        }
     }
 
-    private void buildOffset(StringBuilder sb) {
+    private void appendLimitOffset(StringBuilder sb, Object limit) {
+        if (limit != null)     sb.append(" LIMIT ").append(limit);
         if (offsetVal != null) sb.append(" OFFSET ").append(offsetVal);
+    }
+
+    private static void appendOffsetFetch(StringBuilder sb, Integer offset, Integer limit) {
+        if (offset != null) sb.append(" OFFSET ").append(offset).append(" ROWS");
+        if (limit != null)  sb.append(" FETCH FIRST ").append(limit).append(" ROWS ONLY");
     }
 }

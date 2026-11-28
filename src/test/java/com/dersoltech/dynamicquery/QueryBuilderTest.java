@@ -19,6 +19,7 @@ import com.dersoltech.dynamicquery.annotations.Column;
 import com.dersoltech.dynamicquery.annotations.Model;
 import com.dersoltech.dynamicquery.annotations.SoftDeleted;
 import com.dersoltech.dynamicquery.builder.ParameterizedQuery;
+import com.dersoltech.dynamicquery.enums.SqlDialect;
 import com.dersoltech.dynamicquery.util.ModelInspector;
 import com.dersoltech.dynamicquery.util.SqlFormatter;
 import org.junit.jupiter.api.Test;
@@ -368,6 +369,104 @@ class QueryBuilderTest {
                 () -> DynamicQuery.table("users").limit(-1));
     }
 
+    @Test
+    void offsetOnly_generic_emitsBareOffset() {
+        String sql = DynamicQuery.table("users").offset(20).sql();
+        assertEquals("SELECT * FROM users OFFSET 20", sql);
+    }
+
+    // -------------------------------------------------------------------------
+    // SQL dialects
+    // -------------------------------------------------------------------------
+
+    private static String page(SqlDialect dialect, Integer limit, Integer offset) {
+        var b = DynamicQuery.table("users").orderBy("id").dialect(dialect);
+        if (limit != null)  b.limit(limit);
+        if (offset != null) b.offset(offset);
+        return b.sql().substring("SELECT * FROM users ORDER BY id ASC".length());
+    }
+
+    @Test
+    void dialect_limitOffsetFamily() {
+        for (SqlDialect d : List.of(SqlDialect.GENERIC, SqlDialect.POSTGRESQL, SqlDialect.H2)) {
+            assertEquals(" LIMIT 10 OFFSET 20", page(d, 10, 20), d.name());
+            assertEquals(" LIMIT 10",           page(d, 10, null), d.name());
+            assertEquals(" OFFSET 20",          page(d, null, 20), d.name());
+        }
+    }
+
+    @Test
+    void dialect_mysqlAndMariadb_offsetOnlyAddsMaxLimit() {
+        for (SqlDialect d : List.of(SqlDialect.MYSQL, SqlDialect.MARIADB)) {
+            assertEquals(" LIMIT 10 OFFSET 20", page(d, 10, 20), d.name());
+            assertEquals(" LIMIT 10",           page(d, 10, null), d.name());
+            assertEquals(" LIMIT 18446744073709551615 OFFSET 20", page(d, null, 20), d.name());
+        }
+    }
+
+    @Test
+    void dialect_sqlite_offsetOnlyAddsNegativeLimit() {
+        assertEquals(" LIMIT 10 OFFSET 20", page(SqlDialect.SQLITE, 10, 20));
+        assertEquals(" LIMIT 10",           page(SqlDialect.SQLITE, 10, null));
+        assertEquals(" LIMIT -1 OFFSET 20", page(SqlDialect.SQLITE, null, 20));
+    }
+
+    @Test
+    void dialect_standardAndOracle_useOffsetFetch() {
+        for (SqlDialect d : List.of(SqlDialect.SQL_STANDARD, SqlDialect.ORACLE)) {
+            assertEquals(" OFFSET 20 ROWS FETCH FIRST 10 ROWS ONLY", page(d, 10, 20), d.name());
+            assertEquals(" FETCH FIRST 10 ROWS ONLY",                page(d, 10, null), d.name());
+            assertEquals(" OFFSET 20 ROWS",                          page(d, null, 20), d.name());
+        }
+    }
+
+    @Test
+    void dialect_standard_doesNotRequireOrderBy() {
+        String sql = DynamicQuery.table("users").dialect(SqlDialect.SQL_STANDARD).limit(5).sql();
+        assertEquals("SELECT * FROM users FETCH FIRST 5 ROWS ONLY", sql);
+    }
+
+    @Test
+    void dialect_sqlServer_limitOnlyAddsZeroOffset() {
+        SqlDialect d = SqlDialect.SQL_SERVER;
+        assertEquals(" OFFSET 20 ROWS FETCH FIRST 10 ROWS ONLY", page(d, 10, 20));
+        assertEquals(" OFFSET 0 ROWS FETCH FIRST 10 ROWS ONLY",  page(d, 10, null));
+        assertEquals(" OFFSET 20 ROWS",                          page(d, null, 20));
+    }
+
+    @Test
+    void dialect_sqlServer_withoutOrderBy_throws() {
+        var b = DynamicQuery.table("users").dialect(SqlDialect.SQL_SERVER).limit(10);
+        assertThrows(IllegalStateException.class, b::sql);
+        assertThrows(IllegalStateException.class, b::parameterizedSql);
+    }
+
+    @Test
+    void dialect_sqlServer_withoutPagination_doesNotRequireOrderBy() {
+        String sql = DynamicQuery.table("users").dialect(SqlDialect.SQL_SERVER).sql();
+        assertEquals("SELECT * FROM users", sql);
+    }
+
+    @Test
+    void dialect_appliesToParameterizedSql() {
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .where("active", true)
+                .orderBy("id")
+                .limit(10)
+                .dialect(SqlDialect.ORACLE)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE active = ? ORDER BY id ASC FETCH FIRST 10 ROWS ONLY",
+                pq.sql());
+        assertEquals(List.of(true), pq.parameters());
+    }
+
+    @Test
+    void dialect_null_throws() {
+        assertThrows(NullPointerException.class,
+                () -> DynamicQuery.table("users").dialect(null));
+    }
+
     // -------------------------------------------------------------------------
     // Complex / integration-style queries
     // -------------------------------------------------------------------------
@@ -651,18 +750,18 @@ class QueryBuilderTest {
         String sql = DynamicQuery.table("products")
                 .whereContains("code", "50%_off")
                 .sql();
-        assertEquals("SELECT * FROM products WHERE code LIKE '%50\\%\\_off%' ESCAPE '\\'", sql);
+        assertEquals("SELECT * FROM products WHERE code LIKE '%50!%!_off%' ESCAPE '!'", sql);
     }
 
     @Test
     void whereStartsWith_and_whereEndsWith() {
         String sql = DynamicQuery.table("files")
                 .whereStartsWith("path", "C:\\tmp")
-                .orWhereEndsWith("name", "o'brien.txt")
+                .orWhereEndsWith("name", "o'brien!.txt")
                 .sql();
         assertEquals(
-                "SELECT * FROM files WHERE path LIKE 'C:\\\\tmp%' ESCAPE '\\'" +
-                " OR name LIKE '%o''brien.txt' ESCAPE '\\'",
+                "SELECT * FROM files WHERE path LIKE 'C:\\tmp%' ESCAPE '!'" +
+                " OR name LIKE '%o''brien!!.txt' ESCAPE '!'",
                 sql);
     }
 
@@ -674,9 +773,9 @@ class QueryBuilderTest {
                 .orWhereStartsWith("name", "Dr.")
                 .sql();
         assertEquals(
-                "SELECT * FROM users WHERE email LIKE '%@example.com' ESCAPE '\\'" +
-                " OR name LIKE '%smith%' ESCAPE '\\'" +
-                " OR name LIKE 'Dr.%' ESCAPE '\\'",
+                "SELECT * FROM users WHERE email LIKE '%@example.com' ESCAPE '!'" +
+                " OR name LIKE '%smith%' ESCAPE '!'" +
+                " OR name LIKE 'Dr.%' ESCAPE '!'",
                 sql);
     }
 
@@ -687,9 +786,9 @@ class QueryBuilderTest {
                 .whereStartsWith("sku", "A_")
                 .parameterizedSql();
         assertEquals(
-                "SELECT * FROM products WHERE code LIKE ? ESCAPE '\\' AND sku LIKE ? ESCAPE '\\'",
+                "SELECT * FROM products WHERE code LIKE ? ESCAPE '!' AND sku LIKE ? ESCAPE '!'",
                 pq.sql());
-        assertEquals(List.of("%50\\%%", "A\\_%"), pq.parameters());
+        assertEquals(List.of("%50!%%", "A!_%"), pq.parameters());
     }
 
     @Test
@@ -707,13 +806,18 @@ class QueryBuilderTest {
         String sql = DynamicQuery.delete("sessions")
                 .whereContains("user_agent", "bot")
                 .sql();
-        assertEquals("DELETE FROM sessions WHERE user_agent LIKE '%bot%' ESCAPE '\\'", sql);
+        assertEquals("DELETE FROM sessions WHERE user_agent LIKE '%bot%' ESCAPE '!'", sql);
     }
 
     @Test
     void escapeLike_escapesWildcardsAndEscapeChar() {
-        assertEquals("50\\%\\_off\\\\x", SqlFormatter.escapeLike("50%_off\\x"));
+        assertEquals("50!%!_off!!x", SqlFormatter.escapeLike("50%_off!x"));
         assertEquals("plain", SqlFormatter.escapeLike("plain"));
+    }
+
+    @Test
+    void escapeLike_leavesBackslashUnescaped() {
+        assertEquals("C:\\tmp", SqlFormatter.escapeLike("C:\\tmp"));
     }
 
     // =========================================================================

@@ -24,8 +24,9 @@ back a SQL string plus an ordered parameter list.
 - **Fluent builders** for `SELECT`, `INSERT` (single and multi-row), `UPDATE`, and `DELETE`
 - **Rich `WHERE` API**: `where`, `orWhere`, `whereIn`, `whereNotIn`, `whereNull`, `whereNotNull`,
   `whereLike`, `whereNotLike`, and raw fragments via `whereRaw`
-- **Safe LIKE helpers**: `whereContains`, `whereStartsWith`, `whereEndsWith` escape `%`, `_`, and `\`
-  in the supplied value and add an `ESCAPE` clause
+- **Safe LIKE helpers**: `whereContains`, `whereStartsWith`, `whereEndsWith` escape `%`, `_`, and `!`
+  in the supplied value and add an `ESCAPE '!'` clause, which works unchanged on every supported
+  database
 - **Joins**: `INNER`, `LEFT`, `RIGHT`, and `CROSS`, by table name or by model class
 - **`GROUP BY` / `HAVING`**, `DISTINCT`, `ORDER BY`, `LIMIT`, and `OFFSET`
 - **Two output modes**: `sql()` for inlined literals, `parameterizedSql()` for `?` placeholders plus an
@@ -90,7 +91,7 @@ ParameterizedQuery pq = DynamicQuery.table("users")
         .whereContains("name", "smith")
         .parameterizedSql();
 
-pq.sql();         // SELECT * FROM users WHERE active = ? AND role IN (?, ?) AND name LIKE ? ESCAPE '\'
+pq.sql();         // SELECT * FROM users WHERE active = ? AND role IN (?, ?) AND name LIKE ? ESCAPE '!'
 pq.parameters();  // [true, "admin", "editor", "%smith%"]
 ```
 
@@ -164,7 +165,7 @@ DynamicQuery.update("users")
 DynamicQuery.delete("sessions")
         .whereContains("user_agent", "bot")
         .sql();
-// DELETE FROM sessions WHERE user_agent LIKE '%bot%' ESCAPE '\'
+// DELETE FROM sessions WHERE user_agent LIKE '%bot%' ESCAPE '!'
 ```
 
 ### Model annotations (optional)
@@ -207,13 +208,21 @@ string-based joins never add it.
   input as an identifier or raw fragment; validate or allow-list it first.
 - **Prefer `parameterizedSql()`.** `sql()` inlines literals (escaping single quotes) and is intended
   for logging, debugging, and tests. `LIMIT` and `OFFSET` are always emitted as literals.
+- **`sql()` does not escape backslashes.** MySQL and MariaDB treat `\` inside string literals as an
+  escape character by default (unless `NO_BACKSLASH_ESCAPES` is enabled), so a value such as
+  `C:\tmp` is misread there, and a value ending in `\` can break the statement. Never run `sql()`
+  output built from untrusted input; `parameterizedSql()` is unaffected.
 - **Builders are not thread-safe**, but `sql()` / `parameterizedSql()` can be called repeatedly and do
   not consume the builder.
 - `update(...)` without any `set(...)` throws `IllegalStateException`; `insertBatch` with no rows
   throws `IllegalArgumentException`.
 - `update` and `delete` without a `WHERE` clause affect every row, so add conditions deliberately.
-- SQL dialect differences (for example `LIMIT`/`OFFSET` syntax) are not abstracted; the output targets
-  databases that accept standard `LIMIT ... OFFSET ...`.
+- `LIMIT`/`OFFSET` syntax follows the builder's dialect, set with `.dialect(SqlDialect.X)`. The default,
+  `GENERIC`, emits `LIMIT n OFFSET m` (each part only when set). `MYSQL`, `MARIADB`, and `SQLITE` add a
+  "no limit" `LIMIT` when only an offset is set. `SQL_STANDARD` and `ORACLE` emit
+  `OFFSET m ROWS FETCH FIRST n ROWS ONLY`. `SQL_SERVER` emits the same form, always includes the
+  `OFFSET`, and throws `IllegalStateException` if there is no `ORDER BY`. No other syntax is
+  dialect-specific yet.
 
 ## Building
 

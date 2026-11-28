@@ -23,8 +23,15 @@ import java.util.StringJoiner;
  */
 public final class SqlFormatter {
 
-    /** Escape character used by the LIKE helper methods ({@code ESCAPE '\'}). */
-    public static final char LIKE_ESCAPE = '\\';
+    /**
+     * Escape character used by the LIKE helper methods ({@code ESCAPE '!'}).
+     *
+     * <p>{@code !} is used rather than {@code \} because it has no special
+     * meaning inside a string literal in any supported database. MySQL and
+     * MariaDB treat {@code \} as a string escape by default, which turns
+     * {@code ESCAPE '\'} into an unterminated literal.
+     */
+    public static final char LIKE_ESCAPE = '!';
 
     private SqlFormatter() {}
 
@@ -32,7 +39,7 @@ public final class SqlFormatter {
      * Escapes LIKE wildcards so {@code value} matches literally.
      *
      * <p>Prefixes {@link #LIKE_ESCAPE}, {@code %} and {@code _} with
-     * {@link #LIKE_ESCAPE}. Example: {@code 50%_off} → {@code 50\%\_off}
+     * {@link #LIKE_ESCAPE}. Example: {@code 50%_off!} → {@code 50!%!_off!!}
      *
      * @param value the raw text to match literally
      * @return the text with LIKE wildcards escaped
