@@ -15,9 +15,11 @@
  */
 package com.dersoltech.dynamicquery.clauses;
 
+import com.dersoltech.dynamicquery.builder.QueryBuilder;
 import com.dersoltech.dynamicquery.enums.WhereType;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Represents a single predicate in a WHERE clause.
@@ -34,6 +36,10 @@ public final class WhereClause {
         IN,
         /** {@code column NOT IN (...)}. */
         NOT_IN,
+        /** {@code column IN (SELECT ...)}. */
+        IN_SUBQUERY,
+        /** {@code column NOT IN (SELECT ...)}. */
+        NOT_IN_SUBQUERY,
         /** {@code column IS NULL}. */
         NULL,
         /** {@code column IS NOT NULL}. */
@@ -63,13 +69,17 @@ public final class WhereClause {
     // LIKE / NOT_LIKE — null means no ESCAPE clause
     private final Character escape;
 
+    // IN_SUBQUERY / NOT_IN_SUBQUERY
+    private final QueryBuilder subquery;
+
     // -------------------------------------------------------------------------
     // Private constructor — callers use factories below
     // -------------------------------------------------------------------------
 
     private WhereClause(WhereType connector, Kind kind,
                         String column, String operator, Object value,
-                        List<Object> values, String rawSql, Character escape) {
+                        List<Object> values, String rawSql, Character escape,
+                        QueryBuilder subquery) {
         this.connector = connector;
         this.kind      = kind;
         this.column    = column;
@@ -78,6 +88,7 @@ public final class WhereClause {
         this.values    = values;
         this.rawSql    = rawSql;
         this.escape    = escape;
+        this.subquery  = subquery;
     }
 
     // -------------------------------------------------------------------------
@@ -95,7 +106,7 @@ public final class WhereClause {
      */
     public static WhereClause basic(WhereType connector,
                                     String column, String operator, Object value) {
-        return new WhereClause(connector, Kind.BASIC, column, operator, value, null, null, null);
+        return new WhereClause(connector, Kind.BASIC, column, operator, value, null, null, null, null);
     }
 
     /**
@@ -107,7 +118,7 @@ public final class WhereClause {
      * @return the new predicate
      */
     public static WhereClause in(WhereType connector, String column, List<Object> values) {
-        return new WhereClause(connector, Kind.IN, column, null, null, List.copyOf(values), null, null);
+        return new WhereClause(connector, Kind.IN, column, null, null, List.copyOf(values), null, null, null);
     }
 
     /**
@@ -119,7 +130,41 @@ public final class WhereClause {
      * @return the new predicate
      */
     public static WhereClause notIn(WhereType connector, String column, List<Object> values) {
-        return new WhereClause(connector, Kind.NOT_IN, column, null, null, List.copyOf(values), null, null);
+        return new WhereClause(connector, Kind.NOT_IN, column, null, null, List.copyOf(values), null, null, null);
+    }
+
+    /**
+     * Creates a {@code column IN (SELECT ...)} predicate.
+     *
+     * <p>The subquery is held by reference and rendered each time the outer
+     * query is built, so later changes to it are reflected in the outer SQL.
+     *
+     * @param connector how this predicate joins the previous one
+     * @param column    the column name
+     * @param subquery  the SELECT whose result set to match
+     * @return the new predicate
+     * @throws NullPointerException if {@code subquery} is null
+     */
+    public static WhereClause inSubquery(WhereType connector, String column, QueryBuilder subquery) {
+        return new WhereClause(connector, Kind.IN_SUBQUERY, column, null, null, null, null, null,
+                Objects.requireNonNull(subquery, "subquery"));
+    }
+
+    /**
+     * Creates a {@code column NOT IN (SELECT ...)} predicate.
+     *
+     * <p>The subquery is held by reference and rendered each time the outer
+     * query is built, so later changes to it are reflected in the outer SQL.
+     *
+     * @param connector how this predicate joins the previous one
+     * @param column    the column name
+     * @param subquery  the SELECT whose result set to exclude
+     * @return the new predicate
+     * @throws NullPointerException if {@code subquery} is null
+     */
+    public static WhereClause notInSubquery(WhereType connector, String column, QueryBuilder subquery) {
+        return new WhereClause(connector, Kind.NOT_IN_SUBQUERY, column, null, null, null, null, null,
+                Objects.requireNonNull(subquery, "subquery"));
     }
 
     /**
@@ -130,7 +175,7 @@ public final class WhereClause {
      * @return the new predicate
      */
     public static WhereClause isNull(WhereType connector, String column) {
-        return new WhereClause(connector, Kind.NULL, column, null, null, null, null, null);
+        return new WhereClause(connector, Kind.NULL, column, null, null, null, null, null, null);
     }
 
     /**
@@ -141,7 +186,7 @@ public final class WhereClause {
      * @return the new predicate
      */
     public static WhereClause isNotNull(WhereType connector, String column) {
-        return new WhereClause(connector, Kind.NOT_NULL, column, null, null, null, null, null);
+        return new WhereClause(connector, Kind.NOT_NULL, column, null, null, null, null, null, null);
     }
 
     /**
@@ -155,7 +200,7 @@ public final class WhereClause {
      */
     public static WhereClause like(WhereType connector,
                                    String column, String pattern, Character escape) {
-        return new WhereClause(connector, Kind.LIKE, column, null, pattern, null, null, escape);
+        return new WhereClause(connector, Kind.LIKE, column, null, pattern, null, null, escape, null);
     }
 
     /**
@@ -169,7 +214,7 @@ public final class WhereClause {
      */
     public static WhereClause notLike(WhereType connector,
                                       String column, String pattern, Character escape) {
-        return new WhereClause(connector, Kind.NOT_LIKE, column, null, pattern, null, null, escape);
+        return new WhereClause(connector, Kind.NOT_LIKE, column, null, pattern, null, null, escape, null);
     }
 
     /**
@@ -180,7 +225,7 @@ public final class WhereClause {
      * @return the new predicate
      */
     public static WhereClause raw(WhereType connector, String rawSql) {
-        return new WhereClause(connector, Kind.RAW, null, null, null, null, rawSql, null);
+        return new WhereClause(connector, Kind.RAW, null, null, null, null, rawSql, null, null);
     }
 
     // -------------------------------------------------------------------------
@@ -203,4 +248,6 @@ public final class WhereClause {
     public String    getRawSql()    { return rawSql; }
     /** {@return the LIKE ESCAPE character, or {@code null} for no ESCAPE clause} */
     public Character getEscape()    { return escape; }
+    /** {@return the subquery, or {@code null} unless {@link Kind#IN_SUBQUERY} or {@link Kind#NOT_IN_SUBQUERY}} */
+    public QueryBuilder getSubquery() { return subquery; }
 }

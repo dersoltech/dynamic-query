@@ -22,6 +22,7 @@ import com.dersoltech.dynamicquery.util.SqlFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Base class for any builder that can carry a WHERE clause.
@@ -159,6 +160,118 @@ public abstract class WhereCapableBuilder<T extends WhereCapableBuilder<T>> {
     public T orWhereNotIn(String column, Collection<?> values) {
         wheres.add(WhereClause.notIn(WhereType.OR, column, toObjectList(values)));
         return self();
+    }
+
+    /**
+     * {@code AND column IN (SELECT ...)}
+     *
+     * <p>The subquery is held by reference and rendered each time this builder
+     * produces SQL. With {@code parameterizedSql()}, the subquery's parameters
+     * are inserted into this builder's parameter list at the subquery's
+     * position, so placeholder order is preserved.
+     *
+     * <pre>{@code
+     * QueryBuilder admins = DynamicQuery.table("roles")
+     *         .select("user_id")
+     *         .where("name", "admin");
+     *
+     * DynamicQuery.table("users")
+     *         .where("active", true)
+     *         .whereIn("id", admins)
+     *         .parameterizedSql();
+     * // SELECT * FROM users WHERE active = ? AND id IN (SELECT user_id FROM roles WHERE name = ?)
+     * // [true, "admin"]
+     * }</pre>
+     *
+     * @param column   the column name
+     * @param subquery the SELECT whose result set to match
+     * @return this builder
+     * @throws NullPointerException     if {@code subquery} is null
+     * @throws IllegalArgumentException if {@code subquery} is this builder or
+     *                                  already contains this builder as a subquery
+     */
+    public T whereIn(String column, QueryBuilder subquery) {
+        wheres.add(WhereClause.inSubquery(WhereType.AND, column, checkSubquery(subquery)));
+        return self();
+    }
+
+    /**
+     * {@code OR column IN (SELECT ...)}
+     *
+     * @param column   the column name
+     * @param subquery the SELECT whose result set to match
+     * @return this builder
+     * @throws NullPointerException     if {@code subquery} is null
+     * @throws IllegalArgumentException if {@code subquery} is this builder or
+     *                                  already contains this builder as a subquery
+     * @see #whereIn(String, QueryBuilder)
+     */
+    public T orWhereIn(String column, QueryBuilder subquery) {
+        wheres.add(WhereClause.inSubquery(WhereType.OR, column, checkSubquery(subquery)));
+        return self();
+    }
+
+    /**
+     * {@code AND column NOT IN (SELECT ...)}
+     *
+     * @param column   the column name
+     * @param subquery the SELECT whose result set to exclude
+     * @return this builder
+     * @throws NullPointerException     if {@code subquery} is null
+     * @throws IllegalArgumentException if {@code subquery} is this builder or
+     *                                  already contains this builder as a subquery
+     * @see #whereIn(String, QueryBuilder)
+     */
+    public T whereNotIn(String column, QueryBuilder subquery) {
+        wheres.add(WhereClause.notInSubquery(WhereType.AND, column, checkSubquery(subquery)));
+        return self();
+    }
+
+    /**
+     * {@code OR column NOT IN (SELECT ...)}
+     *
+     * @param column   the column name
+     * @param subquery the SELECT whose result set to exclude
+     * @return this builder
+     * @throws NullPointerException     if {@code subquery} is null
+     * @throws IllegalArgumentException if {@code subquery} is this builder or
+     *                                  already contains this builder as a subquery
+     * @see #whereIn(String, QueryBuilder)
+     */
+    public T orWhereNotIn(String column, QueryBuilder subquery) {
+        wheres.add(WhereClause.notInSubquery(WhereType.OR, column, checkSubquery(subquery)));
+        return self();
+    }
+
+    /**
+     * Rejects a subquery that would make this builder reference itself,
+     * directly or through nested subqueries, which would recurse forever
+     * when rendering. Every subquery edge is added through this check, so
+     * rejecting at add time is enough to keep the graph acyclic.
+     */
+    private QueryBuilder checkSubquery(QueryBuilder subquery) {
+        Objects.requireNonNull(subquery, "subquery");
+        if (subquery == this || subquery.referencesSubquery(this)) {
+            throw new IllegalArgumentException("A query cannot be used as its own subquery");
+        }
+        return subquery;
+    }
+
+    /**
+     * Returns whether {@code target} appears anywhere in this builder's
+     * subquery tree.
+     *
+     * @param target the builder to look for
+     * @return {@code true} if {@code target} is a direct or nested subquery
+     */
+    final boolean referencesSubquery(WhereCapableBuilder<?> target) {
+        for (WhereClause w : wheres) {
+            QueryBuilder sub = w.getSubquery();
+            if (sub != null && (sub == target || sub.referencesSubquery(target))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -420,6 +533,20 @@ public abstract class WhereCapableBuilder<T extends WhereCapableBuilder<T>> {
                 } else {
                     sb.append(SqlFormatter.formatList(w.getValues()));
                 }
+            }
+            case IN_SUBQUERY, NOT_IN_SUBQUERY -> {
+                sb.append(w.getColumn())
+                  .append(w.getKind() == WhereClause.Kind.IN_SUBQUERY ? " IN (" : " NOT IN (");
+                if (params != null) {
+                    // Splice the subquery's parameters in at this position so
+                    // they line up with its placeholders in the outer SQL.
+                    ParameterizedQuery sub = w.getSubquery().parameterizedSql();
+                    sb.append(sub.sql());
+                    params.addAll(sub.parameters());
+                } else {
+                    sb.append(w.getSubquery().sql());
+                }
+                sb.append(')');
             }
             case LIKE, NOT_LIKE -> {
                 sb.append(w.getColumn())

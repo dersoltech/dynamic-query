@@ -24,6 +24,8 @@ back a SQL string plus an ordered parameter list.
 - **Fluent builders** for `SELECT`, `INSERT` (single and multi-row), `UPDATE`, and `DELETE`
 - **Rich `WHERE` API**: `where`, `orWhere`, `whereIn`, `whereNotIn`, `whereNull`, `whereNotNull`,
   `whereLike`, `whereNotLike`, and raw fragments via `whereRaw`
+- **Subqueries**: `whereIn` / `whereNotIn` (and their `or` forms) accept a `QueryBuilder`; its
+  parameters are merged into the outer query in placeholder order
 - **Safe LIKE helpers**: `whereContains`, `whereStartsWith`, `whereEndsWith` escape `%`, `_`, and `!`
   in the supplied value and add an `ESCAPE '!'` clause, which works unchanged on every supported
   database
@@ -110,6 +112,36 @@ try (Connection conn = dataSource.getConnection();
     }
 }
 ```
+
+### Subqueries
+
+`whereIn`, `whereNotIn`, `orWhereIn`, and `orWhereNotIn` also accept a `QueryBuilder`. With
+`parameterizedSql()`, the subquery's parameters are inserted at the subquery's position, so the
+combined list matches the placeholders left to right. Subqueries can be nested.
+
+```java
+QueryBuilder bigSpenders = DynamicQuery.table("orders")
+        .select("user_id")
+        .where("status", "paid")
+        .groupBy("user_id")
+        .having("SUM(total)", ">", 1000);
+
+ParameterizedQuery pq = DynamicQuery.table("users")
+        .where("active", true)
+        .whereIn("id", bigSpenders)
+        .where("country", "NZ")
+        .parameterizedSql();
+
+pq.sql();
+// SELECT * FROM users WHERE active = ?
+//   AND id IN (SELECT user_id FROM orders WHERE status = ? GROUP BY user_id HAVING SUM(total) > ?)
+//   AND country = ?
+pq.parameters();  // [true, "paid", 1000, "NZ"]
+```
+
+The subquery is held by reference, so changes made to it after it is passed in show up in the outer
+query. A query cannot be used as its own subquery, directly or through nesting: doing so throws
+`IllegalArgumentException`.
 
 ### Building queries dynamically
 

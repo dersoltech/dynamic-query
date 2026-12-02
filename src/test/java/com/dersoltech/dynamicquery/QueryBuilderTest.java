@@ -19,6 +19,7 @@ import com.dersoltech.dynamicquery.annotations.Column;
 import com.dersoltech.dynamicquery.annotations.Model;
 import com.dersoltech.dynamicquery.annotations.SoftDeleted;
 import com.dersoltech.dynamicquery.builder.ParameterizedQuery;
+import com.dersoltech.dynamicquery.builder.QueryBuilder;
 import com.dersoltech.dynamicquery.enums.SqlDialect;
 import com.dersoltech.dynamicquery.util.ModelInspector;
 import com.dersoltech.dynamicquery.util.SqlFormatter;
@@ -1214,5 +1215,172 @@ class QueryBuilderTest {
                 " WHERE users.deleted_at IS NULL AND users.active = ?",
                 pq.sql());
         assertEquals(List.of(true), pq.parameters());
+    }
+
+    // =========================================================================
+    // Subqueries — whereIn / whereNotIn with a QueryBuilder
+    // =========================================================================
+
+    @Test
+    void whereInSubquery_inlineSql() {
+        QueryBuilder admins = DynamicQuery.table("roles")
+                .select("user_id")
+                .where("name", "admin");
+        String sql = DynamicQuery.table("users")
+                .whereIn("id", admins)
+                .sql();
+        assertEquals(
+                "SELECT * FROM users WHERE id IN (SELECT user_id FROM roles WHERE name = 'admin')",
+                sql);
+    }
+
+    @Test
+    void whereInSubquery_parametersInterleavedInPlaceholderOrder() {
+        QueryBuilder sub = DynamicQuery.table("orders")
+                .select("user_id")
+                .where("status", "paid")
+                .where("total", ">", 100);
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .where("active", true)
+                .whereIn("id", sub)
+                .where("country", "NZ")
+                .having("COUNT(*)", ">", 2)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE active = ?" +
+                " AND id IN (SELECT user_id FROM orders WHERE status = ? AND total > ?)" +
+                " AND country = ? HAVING COUNT(*) > ?",
+                pq.sql());
+        assertEquals(List.of(true, "paid", 100, "NZ", 2), pq.parameters());
+    }
+
+    @Test
+    void whereInSubquery_subqueryHavingParametersStayInsideSubquery() {
+        QueryBuilder sub = DynamicQuery.table("orders")
+                .select("user_id")
+                .where("status", "paid")
+                .groupBy("user_id")
+                .having("COUNT(*)", ">=", 3);
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .whereIn("id", sub)
+                .where("active", true)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE id IN" +
+                " (SELECT user_id FROM orders WHERE status = ? GROUP BY user_id HAVING COUNT(*) >= ?)" +
+                " AND active = ?",
+                pq.sql());
+        assertEquals(List.of("paid", 3, true), pq.parameters());
+    }
+
+    @Test
+    void whereInSubquery_nestedSubqueries() {
+        QueryBuilder inner = DynamicQuery.table("regions")
+                .select("id")
+                .where("code", "APAC");
+        QueryBuilder middle = DynamicQuery.table("stores")
+                .select("id")
+                .where("open", true)
+                .whereIn("region_id", inner);
+        ParameterizedQuery pq = DynamicQuery.table("orders")
+                .whereIn("store_id", middle)
+                .where("total", ">", 50)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM orders WHERE store_id IN (SELECT id FROM stores WHERE open = ?" +
+                " AND region_id IN (SELECT id FROM regions WHERE code = ?)) AND total > ?",
+                pq.sql());
+        assertEquals(List.of(true, "APAC", 50), pq.parameters());
+    }
+
+    @Test
+    void whereNotInAndOrVariants_subquery() {
+        QueryBuilder banned = DynamicQuery.table("bans").select("user_id").where("active", true);
+        QueryBuilder vips   = DynamicQuery.table("vips").select("user_id").where("tier", 1);
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .whereNotIn("id", banned)
+                .orWhereIn("id", vips)
+                .orWhereNotIn("id", banned)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE id NOT IN (SELECT user_id FROM bans WHERE active = ?)" +
+                " OR id IN (SELECT user_id FROM vips WHERE tier = ?)" +
+                " OR id NOT IN (SELECT user_id FROM bans WHERE active = ?)",
+                pq.sql());
+        assertEquals(List.of(true, 1, true), pq.parameters());
+    }
+
+    @Test
+    void whereInSubquery_softDeletedSubqueryAndPagination() {
+        QueryBuilder sub = DynamicQuery.from(SoftOrder.class)
+                .select("user_id")
+                .where("total", ">", 10)
+                .orderBy("total")
+                .limit(5);
+        ParameterizedQuery pq = DynamicQuery.from(SoftUser.class)
+                .whereIn("id", sub)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE users.deleted_at IS NULL AND id IN" +
+                " (SELECT user_id FROM orders WHERE orders.removed_at IS NULL AND total > ?" +
+                " ORDER BY total ASC LIMIT 5)",
+                pq.sql());
+        assertEquals(List.of(10), pq.parameters());
+    }
+
+    @Test
+    void whereInSubquery_inUpdateAndDelete_parametersAfterSetValues() {
+        QueryBuilder sub = DynamicQuery.table("bans").select("user_id").where("reason", "spam");
+
+        ParameterizedQuery update = DynamicQuery.update("users")
+                .set("active", false)
+                .whereIn("id", sub)
+                .parameterizedSql();
+        assertEquals(
+                "UPDATE users SET active = ? WHERE id IN (SELECT user_id FROM bans WHERE reason = ?)",
+                update.sql());
+        assertEquals(List.of(false, "spam"), update.parameters());
+
+        ParameterizedQuery delete = DynamicQuery.delete("users")
+                .whereIn("id", sub)
+                .parameterizedSql();
+        assertEquals(
+                "DELETE FROM users WHERE id IN (SELECT user_id FROM bans WHERE reason = ?)",
+                delete.sql());
+        assertEquals(List.of("spam"), delete.parameters());
+    }
+
+    @Test
+    void whereInSubquery_reflectsLaterChangesToSubquery() {
+        QueryBuilder sub = DynamicQuery.table("roles").select("user_id");
+        QueryBuilder outer = DynamicQuery.table("users").whereIn("id", sub);
+        sub.where("name", "admin");
+        ParameterizedQuery pq = outer.parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE id IN (SELECT user_id FROM roles WHERE name = ?)",
+                pq.sql());
+        assertEquals(List.of("admin"), pq.parameters());
+    }
+
+    @Test
+    void whereInSubquery_nullSubquery_throws() {
+        assertThrows(NullPointerException.class,
+                () -> DynamicQuery.table("users").whereIn("id", (QueryBuilder) null));
+    }
+
+    @Test
+    void whereInSubquery_selfReference_throws() {
+        QueryBuilder q = DynamicQuery.table("users");
+        assertThrows(IllegalArgumentException.class, () -> q.whereIn("id", q));
+    }
+
+    @Test
+    void whereInSubquery_indirectCycle_throws() {
+        QueryBuilder a = DynamicQuery.table("a");
+        QueryBuilder b = DynamicQuery.table("b");
+        QueryBuilder c = DynamicQuery.table("c");
+        a.whereIn("id", b);
+        b.whereIn("id", c);
+        assertThrows(IllegalArgumentException.class, () -> c.whereNotIn("id", a));
     }
 }
