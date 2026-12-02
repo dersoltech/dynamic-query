@@ -24,8 +24,9 @@ back a SQL string plus an ordered parameter list.
 - **Fluent builders** for `SELECT`, `INSERT` (single and multi-row), `UPDATE`, and `DELETE`
 - **Rich `WHERE` API**: `where`, `orWhere`, `whereIn`, `whereNotIn`, `whereNull`, `whereNotNull`,
   `whereLike`, `whereNotLike`, and raw fragments via `whereRaw`
-- **Subqueries**: `whereIn` / `whereNotIn` (and their `or` forms) accept a `QueryBuilder`; its
-  parameters are merged into the outer query in placeholder order
+- **Subqueries**: `whereIn` / `whereNotIn` (and their `or` forms) accept a `QueryBuilder`, and
+  `whereExists` / `whereNotExists` (and their `or` forms) take one; subquery parameters are merged
+  into the outer query in placeholder order
 - **Safe LIKE helpers**: `whereContains`, `whereStartsWith`, `whereEndsWith` escape `%`, `_`, and `!`
   in the supplied value and add an `ESCAPE '!'` clause, which works unchanged on every supported
   database
@@ -137,6 +138,26 @@ pq.sql();
 //   AND id IN (SELECT user_id FROM orders WHERE status = ? GROUP BY user_id HAVING SUM(total) > ?)
 //   AND country = ?
 pq.parameters();  // [true, "paid", 1000, "NZ"]
+```
+
+`whereExists`, `whereNotExists`, `orWhereExists`, and `orWhereNotExists` work the same way. To
+correlate the subquery with the outer query, compare columns with `whereRaw` on the subquery:
+
+```java
+QueryBuilder paidOrders = DynamicQuery.table("orders")
+        .select("1")
+        .whereRaw("orders.user_id = users.id")
+        .where("orders.status", "paid");
+
+ParameterizedQuery pq = DynamicQuery.table("users")
+        .where("active", true)
+        .whereExists(paidOrders)
+        .parameterizedSql();
+
+pq.sql();
+// SELECT * FROM users WHERE active = ?
+//   AND EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id AND orders.status = ?)
+pq.parameters();  // [true, "paid"]
 ```
 
 The subquery is held by reference, so changes made to it after it is passed in show up in the outer

@@ -1383,4 +1383,255 @@ class QueryBuilderTest {
         b.whereIn("id", c);
         assertThrows(IllegalArgumentException.class, () -> c.whereNotIn("id", a));
     }
+
+    // =========================================================================
+    // Subqueries — whereExists / whereNotExists
+    // =========================================================================
+
+    @Test
+    void whereExists_inlineSql() {
+        QueryBuilder orders = DynamicQuery.table("orders")
+                .select("1")
+                .whereRaw("orders.user_id = users.id")
+                .where("orders.status", "paid");
+        String sql = DynamicQuery.table("users")
+                .whereExists(orders)
+                .sql();
+        assertEquals(
+                "SELECT * FROM users WHERE EXISTS" +
+                " (SELECT 1 FROM orders WHERE orders.user_id = users.id AND orders.status = 'paid')",
+                sql);
+    }
+
+    @Test
+    void whereExists_parametersInterleavedInPlaceholderOrder() {
+        QueryBuilder orders = DynamicQuery.table("orders")
+                .select("1")
+                .whereRaw("orders.user_id = users.id")
+                .where("orders.status", "paid")
+                .where("orders.total", ">", 100);
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .where("active", true)
+                .whereExists(orders)
+                .where("country", "NZ")
+                .groupBy("country")
+                .having("COUNT(*)", ">", 2)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE active = ? AND EXISTS" +
+                " (SELECT 1 FROM orders WHERE orders.user_id = users.id" +
+                " AND orders.status = ? AND orders.total > ?)" +
+                " AND country = ? GROUP BY country HAVING COUNT(*) > ?",
+                pq.sql());
+        assertEquals(List.of(true, "paid", 100, "NZ", 2), pq.parameters());
+    }
+
+    @Test
+    void whereNotExistsAndOrVariants() {
+        QueryBuilder bans = DynamicQuery.table("bans").select("1")
+                .whereRaw("bans.user_id = users.id").where("bans.active", true);
+        QueryBuilder vips = DynamicQuery.table("vips").select("1")
+                .whereRaw("vips.user_id = users.id").where("vips.tier", 1);
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .whereNotExists(bans)
+                .orWhereExists(vips)
+                .orWhereNotExists(bans)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users" +
+                " WHERE NOT EXISTS (SELECT 1 FROM bans WHERE bans.user_id = users.id AND bans.active = ?)" +
+                " OR EXISTS (SELECT 1 FROM vips WHERE vips.user_id = users.id AND vips.tier = ?)" +
+                " OR NOT EXISTS (SELECT 1 FROM bans WHERE bans.user_id = users.id AND bans.active = ?)",
+                pq.sql());
+        assertEquals(List.of(true, 1, true), pq.parameters());
+    }
+
+    @Test
+    void whereExists_containingWhereInSubquery_nestedParameterOrder() {
+        QueryBuilder paidStatuses = DynamicQuery.table("statuses")
+                .select("id")
+                .where("paid", true);
+        QueryBuilder orders = DynamicQuery.table("orders")
+                .select("1")
+                .whereRaw("orders.user_id = users.id")
+                .whereIn("orders.status_id", paidStatuses)
+                .where("orders.total", ">", 50);
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .where("country", "NZ")
+                .whereExists(orders)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE country = ? AND EXISTS" +
+                " (SELECT 1 FROM orders WHERE orders.user_id = users.id" +
+                " AND orders.status_id IN (SELECT id FROM statuses WHERE paid = ?)" +
+                " AND orders.total > ?)",
+                pq.sql());
+        assertEquals(List.of("NZ", true, 50), pq.parameters());
+    }
+
+    @Test
+    void whereExists_inUpdateAndDelete_parametersAfterSetValues() {
+        QueryBuilder bans = DynamicQuery.table("bans").select("1")
+                .whereRaw("bans.user_id = users.id").where("bans.reason", "spam");
+
+        ParameterizedQuery update = DynamicQuery.update("users")
+                .set("active", false)
+                .whereExists(bans)
+                .parameterizedSql();
+        assertEquals(
+                "UPDATE users SET active = ? WHERE EXISTS" +
+                " (SELECT 1 FROM bans WHERE bans.user_id = users.id AND bans.reason = ?)",
+                update.sql());
+        assertEquals(List.of(false, "spam"), update.parameters());
+
+        ParameterizedQuery delete = DynamicQuery.delete("users")
+                .whereNotExists(bans)
+                .parameterizedSql();
+        assertEquals(
+                "DELETE FROM users WHERE NOT EXISTS" +
+                " (SELECT 1 FROM bans WHERE bans.user_id = users.id AND bans.reason = ?)",
+                delete.sql());
+        assertEquals(List.of("spam"), delete.parameters());
+    }
+
+    @Test
+    void whereExists_softDeletedSubqueryAndOuter() {
+        QueryBuilder orders = DynamicQuery.from(SoftOrder.class)
+                .select("1")
+                .whereRaw("orders.user_id = users.id");
+        ParameterizedQuery pq = DynamicQuery.from(SoftUser.class)
+                .whereExists(orders)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE users.deleted_at IS NULL AND EXISTS" +
+                " (SELECT 1 FROM orders WHERE orders.removed_at IS NULL" +
+                " AND orders.user_id = users.id)",
+                pq.sql());
+        assertEquals(List.of(), pq.parameters());
+    }
+
+    @Test
+    void whereExists_nullSubquery_throws() {
+        assertThrows(NullPointerException.class,
+                () -> DynamicQuery.table("users").whereExists(null));
+    }
+
+    @Test
+    void whereExists_selfReferenceAndCycle_throw() {
+        QueryBuilder a = DynamicQuery.table("a");
+        assertThrows(IllegalArgumentException.class, () -> a.whereExists(a));
+
+        QueryBuilder b = DynamicQuery.table("b");
+        a.whereExists(b);
+        // Cycle detection spans both kinds: b -> a via whereIn, a -> b via whereExists
+        assertThrows(IllegalArgumentException.class, () -> b.whereIn("id", a));
+        assertThrows(IllegalArgumentException.class, () -> b.whereNotExists(a));
+    }
+
+    // =========================================================================
+    // Subqueries — parameter-order boundary cases (all values distinct so any
+    // misordering is detectable)
+    // =========================================================================
+
+    private static void assertPlaceholderCountMatches(ParameterizedQuery pq) {
+        long placeholders = pq.sql().chars().filter(c -> c == '?').count();
+        assertEquals(placeholders, pq.parameters().size(),
+                "placeholder count must equal parameter count");
+    }
+
+    @Test
+    void whereExists_firstPredicate_followedByOuterParameters() {
+        QueryBuilder orders = DynamicQuery.table("orders")
+                .select("1")
+                .whereRaw("orders.user_id = users.id")
+                .where("orders.status", "paid")
+                .where("orders.total", ">", 100);
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .whereExists(orders)
+                .where("country", "NZ")
+                .where("age", ">", 21)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id" +
+                " AND orders.status = ? AND orders.total > ?) AND country = ? AND age > ?",
+                pq.sql());
+        assertEquals(List.of("paid", 100, "NZ", 21), pq.parameters());
+        assertPlaceholderCountMatches(pq);
+    }
+
+    @Test
+    void whereNotIn_firstPredicate_followedByOuterParameters() {
+        QueryBuilder bans = DynamicQuery.table("bans")
+                .select("user_id")
+                .where("reason", "spam")
+                .where("active", true);
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .whereNotIn("id", bans)
+                .whereIn("role", List.of("admin", "editor"))
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE id NOT IN (SELECT user_id FROM bans WHERE reason = ?" +
+                " AND active = ?) AND role IN (?, ?)",
+                pq.sql());
+        assertEquals(List.of("spam", true, "admin", "editor"), pq.parameters());
+        assertPlaceholderCountMatches(pq);
+    }
+
+    @Test
+    void multipleSubqueries_separatedByOuterParameters_allDistinct() {
+        QueryBuilder statuses = DynamicQuery.table("statuses")
+                .select("id")
+                .where("code", "S1");                         // p4 (nested)
+        QueryBuilder orders = DynamicQuery.table("orders")
+                .select("1")
+                .whereRaw("orders.user_id = users.id")
+                .where("orders.total", ">", 300)              // p3
+                .whereIn("orders.status_id", statuses)        // p4
+                .where("orders.channel", "web");              // p5
+        QueryBuilder teams = DynamicQuery.table("teams")
+                .select("user_id")
+                .where("name", "T1")                          // p7
+                .groupBy("user_id")
+                .having("COUNT(*)", ">=", 8);                 // p8
+
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .where("a", 1)                                // p1
+                .where("b", 2)                                // p2
+                .whereExists(orders)                          // p3–p5
+                .where("c", 6)                                // p6
+                .whereIn("id", teams)                         // p7–p8
+                .whereIn("d", List.of(9, 10))                 // p9–p10
+                .groupBy("d")
+                .having("SUM(e)", ">", 11)                    // p11
+                .parameterizedSql();
+
+        assertEquals(
+                "SELECT * FROM users WHERE a = ? AND b = ?" +
+                " AND EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id AND orders.total > ?" +
+                " AND orders.status_id IN (SELECT id FROM statuses WHERE code = ?) AND orders.channel = ?)" +
+                " AND c = ?" +
+                " AND id IN (SELECT user_id FROM teams WHERE name = ? GROUP BY user_id HAVING COUNT(*) >= ?)" +
+                " AND d IN (?, ?)" +
+                " GROUP BY d HAVING SUM(e) > ?",
+                pq.sql());
+        assertEquals(List.of(1, 2, 300, "S1", "web", 6, "T1", 8, 9, 10, 11), pq.parameters());
+        assertPlaceholderCountMatches(pq);
+    }
+
+    @Test
+    void sameSubqueryUsedTwice_parametersEmittedAtEachPosition() {
+        QueryBuilder bans = DynamicQuery.table("bans").select("user_id").where("reason", "spam");
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .whereNotIn("id", bans)
+                .where("x", 1)
+                .orWhereIn("id", bans)
+                .where("y", 2)
+                .parameterizedSql();
+        assertEquals(
+                "SELECT * FROM users WHERE id NOT IN (SELECT user_id FROM bans WHERE reason = ?)" +
+                " AND x = ? OR id IN (SELECT user_id FROM bans WHERE reason = ?) AND y = ?",
+                pq.sql());
+        assertEquals(List.of("spam", 1, "spam", 2), pq.parameters());
+        assertPlaceholderCountMatches(pq);
+    }
 }

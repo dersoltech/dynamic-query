@@ -40,6 +40,10 @@ public final class WhereClause {
         IN_SUBQUERY,
         /** {@code column NOT IN (SELECT ...)}. */
         NOT_IN_SUBQUERY,
+        /** {@code EXISTS (SELECT ...)}. */
+        EXISTS,
+        /** {@code NOT EXISTS (SELECT ...)}. */
+        NOT_EXISTS,
         /** {@code column IS NULL}. */
         NULL,
         /** {@code column IS NOT NULL}. */
@@ -69,7 +73,7 @@ public final class WhereClause {
     // LIKE / NOT_LIKE — null means no ESCAPE clause
     private final Character escape;
 
-    // IN_SUBQUERY / NOT_IN_SUBQUERY
+    // IN_SUBQUERY / NOT_IN_SUBQUERY / EXISTS / NOT_EXISTS
     private final QueryBuilder subquery;
 
     // -------------------------------------------------------------------------
@@ -168,6 +172,38 @@ public final class WhereClause {
     }
 
     /**
+     * Creates an {@code EXISTS (SELECT ...)} predicate.
+     *
+     * <p>The subquery is held by reference and rendered each time the outer
+     * query is built, so later changes to it are reflected in the outer SQL.
+     *
+     * @param connector how this predicate joins the previous one
+     * @param subquery  the SELECT that must return at least one row
+     * @return the new predicate
+     * @throws NullPointerException if {@code subquery} is null
+     */
+    public static WhereClause exists(WhereType connector, QueryBuilder subquery) {
+        return new WhereClause(connector, Kind.EXISTS, null, null, null, null, null, null,
+                Objects.requireNonNull(subquery, "subquery"));
+    }
+
+    /**
+     * Creates a {@code NOT EXISTS (SELECT ...)} predicate.
+     *
+     * <p>The subquery is held by reference and rendered each time the outer
+     * query is built, so later changes to it are reflected in the outer SQL.
+     *
+     * @param connector how this predicate joins the previous one
+     * @param subquery  the SELECT that must return no rows
+     * @return the new predicate
+     * @throws NullPointerException if {@code subquery} is null
+     */
+    public static WhereClause notExists(WhereType connector, QueryBuilder subquery) {
+        return new WhereClause(connector, Kind.NOT_EXISTS, null, null, null, null, null, null,
+                Objects.requireNonNull(subquery, "subquery"));
+    }
+
+    /**
      * Creates a {@code column IS NULL} predicate.
      *
      * @param connector how this predicate joins the previous one
@@ -248,6 +284,9 @@ public final class WhereClause {
     public String    getRawSql()    { return rawSql; }
     /** {@return the LIKE ESCAPE character, or {@code null} for no ESCAPE clause} */
     public Character getEscape()    { return escape; }
-    /** {@return the subquery, or {@code null} unless {@link Kind#IN_SUBQUERY} or {@link Kind#NOT_IN_SUBQUERY}} */
+    /**
+     * {@return the subquery, or {@code null} unless the kind is {@link Kind#IN_SUBQUERY},
+     * {@link Kind#NOT_IN_SUBQUERY}, {@link Kind#EXISTS} or {@link Kind#NOT_EXISTS}}
+     */
     public QueryBuilder getSubquery() { return subquery; }
 }

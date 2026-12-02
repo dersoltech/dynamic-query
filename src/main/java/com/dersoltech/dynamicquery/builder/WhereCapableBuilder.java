@@ -244,6 +244,88 @@ public abstract class WhereCapableBuilder<T extends WhereCapableBuilder<T>> {
     }
 
     /**
+     * {@code AND EXISTS (SELECT ...)}
+     *
+     * <p>The subquery is held by reference and rendered each time this builder
+     * produces SQL. With {@code parameterizedSql()}, the subquery's parameters
+     * are inserted into this builder's parameter list at the subquery's
+     * position, so placeholder order is preserved.
+     *
+     * <p>To correlate the subquery with the outer query, compare columns with
+     * {@code whereRaw} on the subquery, qualifying names with their tables:
+     *
+     * <pre>{@code
+     * QueryBuilder paidOrders = DynamicQuery.table("orders")
+     *         .select("1")
+     *         .whereRaw("orders.user_id = users.id")
+     *         .where("orders.status", "paid");
+     *
+     * DynamicQuery.table("users")
+     *         .where("active", true)
+     *         .whereExists(paidOrders)
+     *         .parameterizedSql();
+     * // SELECT * FROM users WHERE active = ? AND EXISTS
+     * //   (SELECT 1 FROM orders WHERE orders.user_id = users.id AND orders.status = ?)
+     * // [true, "paid"]
+     * }</pre>
+     *
+     * @param subquery the SELECT that must return at least one row
+     * @return this builder
+     * @throws NullPointerException     if {@code subquery} is null
+     * @throws IllegalArgumentException if {@code subquery} is this builder or
+     *                                  already contains this builder as a subquery
+     */
+    public T whereExists(QueryBuilder subquery) {
+        wheres.add(WhereClause.exists(WhereType.AND, checkSubquery(subquery)));
+        return self();
+    }
+
+    /**
+     * {@code OR EXISTS (SELECT ...)}
+     *
+     * @param subquery the SELECT that must return at least one row
+     * @return this builder
+     * @throws NullPointerException     if {@code subquery} is null
+     * @throws IllegalArgumentException if {@code subquery} is this builder or
+     *                                  already contains this builder as a subquery
+     * @see #whereExists(QueryBuilder)
+     */
+    public T orWhereExists(QueryBuilder subquery) {
+        wheres.add(WhereClause.exists(WhereType.OR, checkSubquery(subquery)));
+        return self();
+    }
+
+    /**
+     * {@code AND NOT EXISTS (SELECT ...)}
+     *
+     * @param subquery the SELECT that must return no rows
+     * @return this builder
+     * @throws NullPointerException     if {@code subquery} is null
+     * @throws IllegalArgumentException if {@code subquery} is this builder or
+     *                                  already contains this builder as a subquery
+     * @see #whereExists(QueryBuilder)
+     */
+    public T whereNotExists(QueryBuilder subquery) {
+        wheres.add(WhereClause.notExists(WhereType.AND, checkSubquery(subquery)));
+        return self();
+    }
+
+    /**
+     * {@code OR NOT EXISTS (SELECT ...)}
+     *
+     * @param subquery the SELECT that must return no rows
+     * @return this builder
+     * @throws NullPointerException     if {@code subquery} is null
+     * @throws IllegalArgumentException if {@code subquery} is this builder or
+     *                                  already contains this builder as a subquery
+     * @see #whereExists(QueryBuilder)
+     */
+    public T orWhereNotExists(QueryBuilder subquery) {
+        wheres.add(WhereClause.notExists(WhereType.OR, checkSubquery(subquery)));
+        return self();
+    }
+
+    /**
      * Rejects a subquery that would make this builder reference itself,
      * directly or through nested subqueries, which would recurse forever
      * when rendering. Every subquery edge is added through this check, so
@@ -505,6 +587,23 @@ public abstract class WhereCapableBuilder<T extends WhereCapableBuilder<T>> {
         }
     }
 
+    /**
+     * Appends {@code (subquery SQL)}. In parameterized mode the subquery's
+     * parameters are added to {@code params} at this point, so they line up
+     * with the subquery's placeholders in the outer SQL.
+     */
+    private static void appendSubquery(StringBuilder sb, QueryBuilder subquery, List<Object> params) {
+        sb.append('(');
+        if (params != null) {
+            ParameterizedQuery sub = subquery.parameterizedSql();
+            sb.append(sub.sql());
+            params.addAll(sub.parameters());
+        } else {
+            sb.append(subquery.sql());
+        }
+        sb.append(')');
+    }
+
     private static void appendWhereClause(StringBuilder sb, WhereClause w, List<Object> params) {
         switch (w.getKind()) {
             case BASIC -> {
@@ -536,17 +635,12 @@ public abstract class WhereCapableBuilder<T extends WhereCapableBuilder<T>> {
             }
             case IN_SUBQUERY, NOT_IN_SUBQUERY -> {
                 sb.append(w.getColumn())
-                  .append(w.getKind() == WhereClause.Kind.IN_SUBQUERY ? " IN (" : " NOT IN (");
-                if (params != null) {
-                    // Splice the subquery's parameters in at this position so
-                    // they line up with its placeholders in the outer SQL.
-                    ParameterizedQuery sub = w.getSubquery().parameterizedSql();
-                    sb.append(sub.sql());
-                    params.addAll(sub.parameters());
-                } else {
-                    sb.append(w.getSubquery().sql());
-                }
-                sb.append(')');
+                  .append(w.getKind() == WhereClause.Kind.IN_SUBQUERY ? " IN " : " NOT IN ");
+                appendSubquery(sb, w.getSubquery(), params);
+            }
+            case EXISTS, NOT_EXISTS -> {
+                sb.append(w.getKind() == WhereClause.Kind.EXISTS ? "EXISTS " : "NOT EXISTS ");
+                appendSubquery(sb, w.getSubquery(), params);
             }
             case LIKE, NOT_LIKE -> {
                 sb.append(w.getColumn())
