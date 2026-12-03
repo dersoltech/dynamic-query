@@ -49,6 +49,9 @@ import java.util.StringJoiner;
  *     .limit(25)
  *     .sql();
  * }</pre>
+ *
+ * <p>{@link #countSql()} and {@link #parameterizedCountSql()} build the
+ * matching {@code COUNT(*)} query, e.g. for a pagination total.
  */
 public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
 
@@ -490,16 +493,7 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
      *                               and a limit or offset is set without an ORDER BY
      */
     public String sql() {
-        StringBuilder sb = new StringBuilder();
-        buildSelect(sb);
-        buildFrom(sb);
-        buildJoins(sb);
-        buildWhere(sb, null);
-        buildGroupBy(sb);
-        buildHaving(sb, null);
-        buildOrderBy(sb);
-        buildPagination(sb);
-        return sb.toString();
+        return buildSql(null);
     }
 
     /**
@@ -520,21 +514,90 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
      */
     public ParameterizedQuery parameterizedSql() {
         List<Object> params = new ArrayList<>();
-        StringBuilder sb = new StringBuilder();
-        buildSelect(sb);
-        buildFrom(sb);
-        buildJoins(sb);
-        buildWhere(sb, params);
-        buildGroupBy(sb);
-        buildHaving(sb, params);
-        buildOrderBy(sb);
-        buildPagination(sb);
-        return new ParameterizedQuery(sb.toString(), Collections.unmodifiableList(params));
+        String sql = buildSql(params);
+        return new ParameterizedQuery(sql, Collections.unmodifiableList(params));
+    }
+
+    /**
+     * Builds a SQL string that counts the rows the current query would return,
+     * as a single row with one column named {@code aggregate}.
+     *
+     * <p>ORDER BY, LIMIT and OFFSET are ignored, so the result is the total
+     * across all pages. Joins, WHERE predicates and soft-delete filtering are
+     * kept. A plain query becomes {@code SELECT COUNT(*) AS aggregate FROM ...}.
+     *
+     * <p>When the query uses {@code DISTINCT}, {@code GROUP BY} or
+     * {@code HAVING}, replacing the column list would count the wrong thing
+     * (duplicate rows, or one count per group), so the query is wrapped
+     * instead: {@code SELECT COUNT(*) AS aggregate FROM (<query>) aggregate_table}.
+     * The inner query keeps its column list, so its column names must be
+     * unique, as most databases require for a derived table.
+     *
+     * <p>Each call re-generates the SQL from scratch; the builder is not consumed.
+     *
+     * @return the count SQL string
+     */
+    public String countSql() {
+        return buildCountSql(null);
+    }
+
+    /**
+     * Parameterized form of {@link #countSql()}: the count SQL with {@code ?}
+     * placeholders, and the ordered list of parameter values.
+     *
+     * <p>The parameters are the same, in the same order, as those of
+     * {@link #parameterizedSql()}.
+     *
+     * @return the count SQL and its parameters
+     */
+    public ParameterizedQuery parameterizedCountSql() {
+        List<Object> params = new ArrayList<>();
+        String sql = buildCountSql(params);
+        return new ParameterizedQuery(sql, Collections.unmodifiableList(params));
     }
 
     // =========================================================================
     // Private builders
     // =========================================================================
+
+    /** Column alias of the {@link #countSql()} result. */
+    private static final String COUNT_ALIAS = "aggregate";
+
+    /** Alias of the derived table when a count query is wrapped. No {@code AS}: Oracle rejects it. */
+    private static final String COUNT_SUBQUERY_ALIAS = "aggregate_table";
+
+    private String buildSql(List<Object> params) {
+        StringBuilder sb = new StringBuilder();
+        buildSelect(sb);
+        buildBody(sb, params);
+        buildOrderBy(sb);
+        buildPagination(sb);
+        return sb.toString();
+    }
+
+    private String buildCountSql(List<Object> params) {
+        StringBuilder sb = new StringBuilder("SELECT COUNT(*) AS ").append(COUNT_ALIAS);
+        if (distinct || !groupBys.isEmpty() || !havings.isEmpty()) {
+            // COUNT(*) on the query itself would count duplicate rows or count
+            // each group separately, so count the rows of the full query instead.
+            sb.append(" FROM (");
+            buildSelect(sb);
+            buildBody(sb, params);
+            sb.append(") ").append(COUNT_SUBQUERY_ALIAS);
+        } else {
+            buildBody(sb, params);
+        }
+        return sb.toString();
+    }
+
+    /** Everything from FROM through HAVING. */
+    private void buildBody(StringBuilder sb, List<Object> params) {
+        buildFrom(sb);
+        buildJoins(sb);
+        buildWhere(sb, params);
+        buildGroupBy(sb);
+        buildHaving(sb, params);
+    }
 
     private void buildSelect(StringBuilder sb) {
         sb.append("SELECT ");

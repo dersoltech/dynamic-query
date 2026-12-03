@@ -1852,4 +1852,146 @@ class QueryBuilderTest {
                 () -> new com.dersoltech.dynamicquery.clauses.JoinClause(
                         com.dersoltech.dynamicquery.enums.JoinType.CROSS, "o", "u.id", "=", "o.uid"));
     }
+
+    // =========================================================================
+    // countSql() / parameterizedCountSql()
+    // =========================================================================
+
+    @Test
+    void countSql_plainTable() {
+        assertEquals("SELECT COUNT(*) AS aggregate FROM users",
+                DynamicQuery.table("users").countSql());
+    }
+
+    @Test
+    void countSql_replacesColumnsAndKeepsJoinsAndWhere() {
+        String sql = DynamicQuery.table("users")
+                .select("users.id", "orders.total")
+                .join("orders", "users.id", "=", "orders.user_id")
+                .where("active", true)
+                .countSql();
+        assertEquals(
+                "SELECT COUNT(*) AS aggregate FROM users"
+                        + " INNER JOIN orders ON users.id = orders.user_id WHERE active = TRUE",
+                sql);
+    }
+
+    @Test
+    void countSql_ignoresOrderByLimitAndOffset() {
+        String sql = DynamicQuery.table("users")
+                .where("active", true)
+                .orderBy("name")
+                .limit(25)
+                .offset(50)
+                .countSql();
+        assertEquals("SELECT COUNT(*) AS aggregate FROM users WHERE active = TRUE", sql);
+    }
+
+    @Test
+    void countSql_sqlServerPaginationWithoutOrderBy_doesNotThrow() {
+        String sql = DynamicQuery.table("users")
+                .dialect(SqlDialect.SQL_SERVER)
+                .limit(10)
+                .countSql();
+        assertEquals("SELECT COUNT(*) AS aggregate FROM users", sql);
+    }
+
+    @Test
+    void countSql_groupBy_wrapsQuery() {
+        String sql = DynamicQuery.table("orders")
+                .select("user_id")
+                .groupBy("user_id")
+                .orderBy("user_id")
+                .limit(10)
+                .countSql();
+        assertEquals(
+                "SELECT COUNT(*) AS aggregate FROM"
+                        + " (SELECT user_id FROM orders GROUP BY user_id) aggregate_table",
+                sql);
+    }
+
+    @Test
+    void countSql_havingWithoutGroupBy_wrapsQuery() {
+        String sql = DynamicQuery.table("orders")
+                .select("SUM(amount) AS total")
+                .havingRaw("SUM(amount) > 1000")
+                .countSql();
+        assertEquals(
+                "SELECT COUNT(*) AS aggregate FROM"
+                        + " (SELECT SUM(amount) AS total FROM orders HAVING SUM(amount) > 1000) aggregate_table",
+                sql);
+    }
+
+    @Test
+    void countSql_distinct_wrapsQuery() {
+        String sql = DynamicQuery.table("users")
+                .select("country")
+                .distinct()
+                .countSql();
+        assertEquals(
+                "SELECT COUNT(*) AS aggregate FROM (SELECT DISTINCT country FROM users) aggregate_table",
+                sql);
+    }
+
+    @Test
+    void countSql_softDelete_keepsFilterOnTableAndJoin() {
+        String sql = DynamicQuery.from(SoftUser.class)
+                .join(SoftOrder.class, "users.id", "=", "orders.user_id")
+                .countSql();
+        assertEquals(
+                "SELECT COUNT(*) AS aggregate FROM users"
+                        + " INNER JOIN orders ON users.id = orders.user_id AND orders.removed_at IS NULL"
+                        + " WHERE users.deleted_at IS NULL",
+                sql);
+    }
+
+    @Test
+    void countSql_doesNotConsumeBuilder() {
+        QueryBuilder qb = DynamicQuery.table("users").where("active", true).limit(5);
+        String before = qb.sql();
+        qb.countSql();
+        assertEquals(before, qb.sql());
+        assertEquals(qb.countSql(), qb.countSql());
+    }
+
+    @Test
+    void parameterizedCountSql_plain_sameParametersAsSelect() {
+        QueryBuilder qb = DynamicQuery.table("users")
+                .where("active", true)
+                .whereIn("role", List.of("admin", "editor"))
+                .limit(10);
+        ParameterizedQuery pq = qb.parameterizedCountSql();
+        assertEquals("SELECT COUNT(*) AS aggregate FROM users WHERE active = ? AND role IN (?, ?)",
+                pq.sql());
+        assertEquals(qb.parameterizedSql().parameters(), pq.parameters());
+    }
+
+    @Test
+    void parameterizedCountSql_wrapped_keepsWhereAndHavingParametersInOrder() {
+        ParameterizedQuery pq = DynamicQuery.table("orders")
+                .select("user_id")
+                .where("status", "paid")
+                .whereIn("user_id", DynamicQuery.table("users").select("id").where("active", true))
+                .groupBy("user_id")
+                .having("COUNT(*)", ">", 5)
+                .parameterizedCountSql();
+        assertEquals(
+                "SELECT COUNT(*) AS aggregate FROM (SELECT user_id FROM orders"
+                        + " WHERE status = ? AND user_id IN (SELECT id FROM users WHERE active = ?)"
+                        + " GROUP BY user_id HAVING COUNT(*) > ?) aggregate_table",
+                pq.sql());
+        assertEquals(List.of("paid", true, 5), pq.parameters());
+    }
+
+    @Test
+    void countSql_subqueryWithPagination_keepsSubqueryPagination() {
+        // Only the outer query's ORDER BY / LIMIT are dropped.
+        String sql = DynamicQuery.table("users")
+                .whereIn("id", DynamicQuery.table("orders").select("user_id").orderBy("id").limit(3))
+                .countSql();
+        assertEquals(
+                "SELECT COUNT(*) AS aggregate FROM users"
+                        + " WHERE id IN (SELECT user_id FROM orders ORDER BY id ASC LIMIT 3)",
+                sql);
+    }
 }

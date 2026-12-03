@@ -35,6 +35,8 @@ back a SQL string plus an ordered parameter list.
 - **`GROUP BY` / `HAVING`**, `DISTINCT`, `ORDER BY`, `LIMIT`, and `OFFSET`
 - **Two output modes**: `sql()` for inlined literals, `parameterizedSql()` for `?` placeholders plus an
   ordered, unmodifiable parameter list
+- **Count queries**: `countSql()` / `parameterizedCountSql()` turn a `SELECT` into
+  `SELECT COUNT(*) AS aggregate ...` for pagination totals
 - **Optional model annotations** (`@Model`, `@Column`, `@SoftDeleted`) to resolve table names from
   classes
 - **Automatic soft-delete filtering** for `@SoftDeleted` models, including joined tables, with
@@ -114,6 +116,37 @@ try (Connection conn = dataSource.getConnection();
     }
 }
 ```
+
+### Count queries
+
+`countSql()` and `parameterizedCountSql()` count the rows the query would return, which is useful
+for a pagination total. `ORDER BY`, `LIMIT`, and `OFFSET` are ignored; joins, `WHERE`, and
+soft-delete filters are kept. The result has one column, `aggregate`.
+
+```java
+QueryBuilder query = DynamicQuery.table("users")
+        .where("active", true)
+        .orderBy("name")
+        .limit(25)
+        .offset(50);
+
+query.parameterizedSql().sql();       // SELECT * FROM users WHERE active = ? ORDER BY name ASC LIMIT 25 OFFSET 50
+query.parameterizedCountSql().sql();  // SELECT COUNT(*) AS aggregate FROM users WHERE active = ?
+```
+
+When the query uses `DISTINCT`, `GROUP BY`, or `HAVING`, a plain `COUNT(*)` would count duplicate rows
+or return one count per group, so the query is wrapped instead:
+
+```java
+DynamicQuery.table("orders")
+        .select("user_id")
+        .groupBy("user_id")
+        .countSql();
+// SELECT COUNT(*) AS aggregate FROM (SELECT user_id FROM orders GROUP BY user_id) aggregate_table
+```
+
+The wrapped query keeps its column list, so its column names must be unique (most databases reject
+duplicate names in a derived table, e.g. `SELECT *` over a join where both tables have an `id`).
 
 ### Subqueries
 
@@ -275,8 +308,8 @@ string-based joins never add it.
   escape character by default (unless `NO_BACKSLASH_ESCAPES` is enabled), so a value such as
   `C:\tmp` is misread there, and a value ending in `\` can break the statement. Never run `sql()`
   output built from untrusted input; `parameterizedSql()` is unaffected.
-- **Builders are not thread-safe**, but `sql()` / `parameterizedSql()` can be called repeatedly and do
-  not consume the builder.
+- **Builders are not thread-safe**, but `sql()` / `parameterizedSql()` (and the `count` variants) can be
+  called repeatedly and do not consume the builder.
 - `update(...)` without any `set(...)` throws `IllegalStateException`; `insertBatch` with no rows
   throws `IllegalArgumentException`.
 - `update` and `delete` without a `WHERE` clause affect every row, so add conditions deliberately.
