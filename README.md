@@ -23,7 +23,8 @@ back a SQL string plus an ordered parameter list.
 
 - **Fluent builders** for `SELECT`, `INSERT` (single and multi-row), `UPDATE`, and `DELETE`
 - **Rich `WHERE` API**: `where`, `orWhere`, `whereIn`, `whereNotIn`, `whereNull`, `whereNotNull`,
-  `whereLike`, `whereNotLike`, and raw fragments via `whereRaw`
+  `whereLike`, `whereNotLike`, `whereColumn` (column-to-column comparison), and raw fragments via
+  `whereRaw`
 - **Subqueries**: `whereIn` / `whereNotIn` (and their `or` forms) accept a `QueryBuilder`, and
   `whereExists` / `whereNotExists` (and their `or` forms) take one; subquery parameters are merged
   into the outer query in placeholder order
@@ -141,12 +142,13 @@ pq.parameters();  // [true, "paid", 1000, "NZ"]
 ```
 
 `whereExists`, `whereNotExists`, `orWhereExists`, and `orWhereNotExists` work the same way. To
-correlate the subquery with the outer query, compare columns with `whereRaw` on the subquery:
+correlate the subquery with the outer query, compare columns with `whereColumn` on the subquery
+(`where("orders.user_id", "users.id")` would compare against the string `'users.id'` instead):
 
 ```java
 QueryBuilder paidOrders = DynamicQuery.table("orders")
         .select("1")
-        .whereRaw("orders.user_id = users.id")
+        .whereColumn("orders.user_id", "users.id")
         .where("orders.status", "paid");
 
 ParameterizedQuery pq = DynamicQuery.table("users")
@@ -258,7 +260,10 @@ string-based joins never add it.
 
 - **Identifiers are not escaped.** Table names, column names, operators, and raw fragments
   (`whereRaw`, `havingRaw`, `select(...)`) are written into the SQL as given. Never pass untrusted
-  input as an identifier or raw fragment; validate or allow-list it first.
+  input as an identifier or raw fragment; validate or allow-list it first. The exception is
+  `whereColumn` / `orWhereColumn`, which reject anything other than a plain (optionally qualified or
+  quoted) column reference and the operators `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`. That stops
+  injection, but a valid name can still point at any column, so allow-list untrusted names anyway.
 - **Prefer `parameterizedSql()`.** `sql()` inlines literals (escaping single quotes) and is intended
   for logging, debugging, and tests. `LIMIT` and `OFFSET` are always emitted as literals.
 - **`sql()` does not escape backslashes.** MySQL and MariaDB treat `\` inside string literals as an

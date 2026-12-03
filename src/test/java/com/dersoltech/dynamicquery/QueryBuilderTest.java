@@ -1634,4 +1634,120 @@ class QueryBuilderTest {
         assertEquals(List.of("spam", 1, "spam", 2), pq.parameters());
         assertPlaceholderCountMatches(pq);
     }
+
+    // -------------------------------------------------------------------------
+    // whereColumn
+    // -------------------------------------------------------------------------
+
+    @Test
+    void whereColumn_defaultsToEquals_andBindsNoParameter() {
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .whereColumn("first_name", "last_name")
+                .parameterizedSql();
+        assertEquals("SELECT * FROM users WHERE first_name = last_name", pq.sql());
+        assertEquals(List.of(), pq.parameters());
+    }
+
+    @Test
+    void whereColumn_withOperator_inlineAndParameterizedMatch() {
+        QueryBuilder q = DynamicQuery.table("orders")
+                .where("status", "paid")
+                .whereColumn("updated_at", ">", "created_at")
+                .orWhereColumn("paid_total", "<>", "total")
+                .orWhereColumn("a", "b");
+        assertEquals("SELECT * FROM orders WHERE status = 'paid' AND updated_at > created_at"
+                + " OR paid_total <> total OR a = b", q.sql());
+        ParameterizedQuery pq = q.parameterizedSql();
+        assertEquals("SELECT * FROM orders WHERE status = ? AND updated_at > created_at"
+                + " OR paid_total <> total OR a = b", pq.sql());
+        assertEquals(List.of("paid"), pq.parameters());
+        assertPlaceholderCountMatches(pq);
+    }
+
+    @Test
+    void whereColumn_acceptsEveryComparisonOperator_andStripsWhitespace() {
+        for (String op : List.of("=", "<>", "!=", "<", "<=", ">", ">=")) {
+            assertEquals("SELECT * FROM t WHERE a " + op + " b",
+                    DynamicQuery.table("t").whereColumn("a", " " + op + " ", "b").sql());
+        }
+    }
+
+    @Test
+    void whereColumn_acceptsQualifiedAndQuotedReferences() {
+        String sql = DynamicQuery.table("t")
+                .whereColumn("app.orders.user_id", "users.id")
+                .whereColumn("\"order\".\"user id\"", "`users`.`id`")
+                .whereColumn("[order].[user id]", "_t$1.col_2")
+                .sql();
+        assertEquals("SELECT * FROM t WHERE app.orders.user_id = users.id"
+                + " AND \"order\".\"user id\" = `users`.`id`"
+                + " AND [order].[user id] = _t$1.col_2", sql);
+    }
+
+    @Test
+    void whereColumn_rejectsNonColumnReferences() {
+        List<String> bad = List.of(
+                "", " ", " id", "id ", "1id", "$id", "a b", "users.", ".id", "a..b", "*", "users.*",
+                "id = 1", "id; DROP TABLE users", "id--", "id/*x*/", "LOWER(id)", "'id'", "a+b",
+                "\"\"", "\"a\"b\"", "\"a", "`a`b`", "[a]b]", "[]", "\"a\0\"", "id\n");
+        for (String col : bad) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> DynamicQuery.table("t").whereColumn(col, "b"), "left: " + col);
+            assertThrows(IllegalArgumentException.class,
+                    () -> DynamicQuery.table("t").orWhereColumn("a", "=", col), "right: " + col);
+        }
+    }
+
+    @Test
+    void whereColumn_rejectsUnsupportedOperators() {
+        for (String op : List.of("", "LIKE", "IN", "IS", "==", "=>", "= 1 OR 1 =", "<=>", "=;")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> DynamicQuery.table("t").whereColumn("a", op, "b"), op);
+        }
+    }
+
+    @Test
+    void whereColumn_rejectsNulls() {
+        assertThrows(NullPointerException.class, () -> DynamicQuery.table("t").whereColumn(null, "b"));
+        assertThrows(NullPointerException.class, () -> DynamicQuery.table("t").whereColumn("a", null));
+        assertThrows(NullPointerException.class,
+                () -> DynamicQuery.table("t").whereColumn("a", null, "b"));
+    }
+
+    @Test
+    void whereColumn_rejectedCallLeavesBuilderUnchanged() {
+        QueryBuilder q = DynamicQuery.table("t").where("x", 1);
+        assertThrows(IllegalArgumentException.class, () -> q.whereColumn("a", "b; --"));
+        assertEquals("SELECT * FROM t WHERE x = 1", q.sql());
+    }
+
+    @Test
+    void whereColumn_correlatesExistsSubquery_parameterOrderPreserved() {
+        QueryBuilder paidOrders = DynamicQuery.table("orders")
+                .select("1")
+                .whereColumn("orders.user_id", "users.id")
+                .where("orders.status", "paid");
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .where("active", true)
+                .whereExists(paidOrders)
+                .where("country", "NZ")
+                .parameterizedSql();
+        assertEquals("SELECT * FROM users WHERE active = ? AND EXISTS (SELECT 1 FROM orders"
+                + " WHERE orders.user_id = users.id AND orders.status = ?) AND country = ?", pq.sql());
+        assertEquals(List.of(true, "paid", "NZ"), pq.parameters());
+        assertPlaceholderCountMatches(pq);
+    }
+
+    @Test
+    void whereColumn_worksOnUpdateAndDelete() {
+        ParameterizedQuery pq = DynamicQuery.update("accounts")
+                .set("flagged", true)
+                .whereColumn("balance", "<", "credit_limit")
+                .parameterizedSql();
+        assertEquals("UPDATE accounts SET flagged = ? WHERE balance < credit_limit", pq.sql());
+        assertEquals(List.of(true), pq.parameters());
+
+        assertEquals("DELETE FROM sessions WHERE expires_at <= last_seen",
+                DynamicQuery.delete("sessions").whereColumn("expires_at", "<=", "last_seen").sql());
+    }
 }

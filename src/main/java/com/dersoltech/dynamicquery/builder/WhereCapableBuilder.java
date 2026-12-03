@@ -115,6 +115,91 @@ public abstract class WhereCapableBuilder<T extends WhereCapableBuilder<T>> {
     }
 
     /**
+     * {@code AND column = otherColumn} — compares two columns; no parameter is bound.
+     *
+     * @param column      the left-hand column reference
+     * @param otherColumn the right-hand column reference
+     * @return this builder
+     * @throws NullPointerException     if either column is null
+     * @throws IllegalArgumentException if either column is not a column reference
+     * @see #whereColumn(String, String, String)
+     */
+    public T whereColumn(String column, String otherColumn) {
+        return whereColumn(column, "=", otherColumn);
+    }
+
+    /**
+     * {@code AND column operator otherColumn} — compares two columns; no
+     * parameter is bound.
+     *
+     * <p>Unlike {@link #where(String, String, Object)}, whose value is bound
+     * as a parameter, both columns are written into the SQL. To keep that
+     * safe, each must be a plain column reference, optionally qualified and
+     * optionally quoted ({@code id}, {@code users.id}, {@code "order".id}),
+     * and the operator must be one of {@code = <> != < <= > >=}; anything
+     * else throws {@code IllegalArgumentException}. Validation does not make
+     * untrusted input safe to use as a column name, as it could still name
+     * any column; allow-list such input first.
+     *
+     * <p>The main use is correlating a subquery with its outer query:
+     *
+     * <pre>{@code
+     * QueryBuilder paidOrders = DynamicQuery.table("orders")
+     *         .select("1")
+     *         .whereColumn("orders.user_id", "users.id")
+     *         .where("orders.status", "paid");
+     *
+     * DynamicQuery.table("users").whereExists(paidOrders).parameterizedSql();
+     * // SELECT * FROM users WHERE EXISTS
+     * //   (SELECT 1 FROM orders WHERE orders.user_id = users.id AND orders.status = ?)
+     * // ["paid"]
+     * }</pre>
+     *
+     * @param column      the left-hand column reference
+     * @param operator    one of {@code = <> != < <= > >=}; surrounding whitespace is ignored
+     * @param otherColumn the right-hand column reference
+     * @return this builder
+     * @throws NullPointerException     if any argument is null
+     * @throws IllegalArgumentException if a column is not a column reference or
+     *                                  the operator is not an allowed comparison
+     */
+    public T whereColumn(String column, String operator, String otherColumn) {
+        wheres.add(WhereClause.column(WhereType.AND, column, operator, otherColumn));
+        return self();
+    }
+
+    /**
+     * {@code OR column = otherColumn} — compares two columns; no parameter is bound.
+     *
+     * @param column      the left-hand column reference
+     * @param otherColumn the right-hand column reference
+     * @return this builder
+     * @throws NullPointerException     if either column is null
+     * @throws IllegalArgumentException if either column is not a column reference
+     * @see #whereColumn(String, String, String)
+     */
+    public T orWhereColumn(String column, String otherColumn) {
+        return orWhereColumn(column, "=", otherColumn);
+    }
+
+    /**
+     * {@code OR column operator otherColumn} — compares two columns; no parameter is bound.
+     *
+     * @param column      the left-hand column reference
+     * @param operator    one of {@code = <> != < <= > >=}; surrounding whitespace is ignored
+     * @param otherColumn the right-hand column reference
+     * @return this builder
+     * @throws NullPointerException     if any argument is null
+     * @throws IllegalArgumentException if a column is not a column reference or
+     *                                  the operator is not an allowed comparison
+     * @see #whereColumn(String, String, String)
+     */
+    public T orWhereColumn(String column, String operator, String otherColumn) {
+        wheres.add(WhereClause.column(WhereType.OR, column, operator, otherColumn));
+        return self();
+    }
+
+    /**
      * {@code AND column IN (values)}
      *
      * @param column the column name
@@ -252,12 +337,13 @@ public abstract class WhereCapableBuilder<T extends WhereCapableBuilder<T>> {
      * position, so placeholder order is preserved.
      *
      * <p>To correlate the subquery with the outer query, compare columns with
-     * {@code whereRaw} on the subquery, qualifying names with their tables:
+     * {@link #whereColumn(String, String)} on the subquery, qualifying names
+     * with their tables:
      *
      * <pre>{@code
      * QueryBuilder paidOrders = DynamicQuery.table("orders")
      *         .select("1")
-     *         .whereRaw("orders.user_id = users.id")
+     *         .whereColumn("orders.user_id", "users.id")
      *         .where("orders.status", "paid");
      *
      * DynamicQuery.table("users")
@@ -615,6 +701,8 @@ public abstract class WhereCapableBuilder<T extends WhereCapableBuilder<T>> {
                     sb.append(SqlFormatter.format(w.getValue()));
                 }
             }
+            case COLUMN -> sb.append(w.getColumn()).append(' ').append(w.getOperator())
+                             .append(' ').append(w.getOtherColumn());
             case IN -> {
                 sb.append(w.getColumn()).append(" IN ");
                 if (params != null) {

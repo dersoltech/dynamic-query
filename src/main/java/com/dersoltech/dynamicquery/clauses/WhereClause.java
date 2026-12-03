@@ -17,6 +17,7 @@ package com.dersoltech.dynamicquery.clauses;
 
 import com.dersoltech.dynamicquery.builder.QueryBuilder;
 import com.dersoltech.dynamicquery.enums.WhereType;
+import com.dersoltech.dynamicquery.util.SqlValidation;
 
 import java.util.List;
 import java.util.Objects;
@@ -32,6 +33,8 @@ public final class WhereClause {
     public enum Kind {
         /** A {@code column operator value} comparison. */
         BASIC,
+        /** A {@code column operator otherColumn} comparison; binds no parameter. */
+        COLUMN,
         /** {@code column IN (...)}. */
         IN,
         /** {@code column NOT IN (...)}. */
@@ -76,14 +79,24 @@ public final class WhereClause {
     // IN_SUBQUERY / NOT_IN_SUBQUERY / EXISTS / NOT_EXISTS
     private final QueryBuilder subquery;
 
+    // COLUMN — the right-hand column reference
+    private final String otherColumn;
+
     // -------------------------------------------------------------------------
-    // Private constructor — callers use factories below
+    // Private constructors — callers use factories below
     // -------------------------------------------------------------------------
 
     private WhereClause(WhereType connector, Kind kind,
                         String column, String operator, Object value,
                         List<Object> values, String rawSql, Character escape,
                         QueryBuilder subquery) {
+        this(connector, kind, column, operator, value, values, rawSql, escape, subquery, null);
+    }
+
+    private WhereClause(WhereType connector, Kind kind,
+                        String column, String operator, Object value,
+                        List<Object> values, String rawSql, Character escape,
+                        QueryBuilder subquery, String otherColumn) {
         this.connector = connector;
         this.kind      = kind;
         this.column    = column;
@@ -93,6 +106,7 @@ public final class WhereClause {
         this.rawSql    = rawSql;
         this.escape    = escape;
         this.subquery  = subquery;
+        this.otherColumn = otherColumn;
     }
 
     // -------------------------------------------------------------------------
@@ -111,6 +125,30 @@ public final class WhereClause {
     public static WhereClause basic(WhereType connector,
                                     String column, String operator, Object value) {
         return new WhereClause(connector, Kind.BASIC, column, operator, value, null, null, null, null);
+    }
+
+    /**
+     * Creates a {@code column operator otherColumn} predicate comparing two
+     * columns. Both column references and the operator are validated, since
+     * they are written into the SQL rather than bound as parameters.
+     *
+     * @param connector   how this predicate joins the previous one
+     * @param column      the left-hand column reference, e.g. {@code orders.user_id}
+     * @param operator    one of {@code = <> != < <= > >=}; surrounding whitespace is ignored
+     * @param otherColumn the right-hand column reference, e.g. {@code users.id}
+     * @return the new predicate
+     * @throws NullPointerException     if any argument is null
+     * @throws IllegalArgumentException if a column is not a plain column reference
+     *                                  or the operator is not an allowed comparison
+     */
+    public static WhereClause column(WhereType connector,
+                                     String column, String operator, String otherColumn) {
+        Objects.requireNonNull(connector, "connector");
+        return new WhereClause(connector, Kind.COLUMN,
+                SqlValidation.requireColumnReference(column, "column"),
+                SqlValidation.requireComparisonOperator(operator),
+                null, null, null, null, null,
+                SqlValidation.requireColumnReference(otherColumn, "other column"));
     }
 
     /**
@@ -274,7 +312,7 @@ public final class WhereClause {
     public Kind      getKind()      { return kind; }
     /** {@return the column name, or {@code null} for {@link Kind#RAW}} */
     public String    getColumn()    { return column; }
-    /** {@return the comparison operator; set only for {@link Kind#BASIC}} */
+    /** {@return the comparison operator; set only for {@link Kind#BASIC} and {@link Kind#COLUMN}} */
     public String    getOperator()  { return operator; }
     /** {@return the comparison value or LIKE pattern, or {@code null} if not applicable} */
     public Object    getValue()     { return value; }
@@ -289,4 +327,6 @@ public final class WhereClause {
      * {@link Kind#NOT_IN_SUBQUERY}, {@link Kind#EXISTS} or {@link Kind#NOT_EXISTS}}
      */
     public QueryBuilder getSubquery() { return subquery; }
+    /** {@return the right-hand column reference, or {@code null} unless {@link Kind#COLUMN}} */
+    public String    getOtherColumn() { return otherColumn; }
 }
