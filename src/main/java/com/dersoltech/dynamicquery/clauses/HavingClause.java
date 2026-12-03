@@ -16,6 +16,7 @@
 package com.dersoltech.dynamicquery.clauses;
 
 import com.dersoltech.dynamicquery.enums.WhereType;
+import com.dersoltech.dynamicquery.util.SqlValidation;
 
 /**
  * Represents a single predicate in a HAVING clause.
@@ -51,15 +52,22 @@ public final class HavingClause {
     /**
      * Creates a {@code column operator value} predicate.
      *
+     * <p>The column is written into the SQL as given. The operator is
+     * validated with {@link SqlValidation#requireValueOperator(String)}.
+     *
      * @param connector how this predicate joins the previous one
      * @param column    the column or aggregate expression, e.g. {@code COUNT(*)}
-     * @param operator  the comparison operator, e.g. {@code >}
+     * @param operator  one of {@code = <> != < <= > >=}, {@code LIKE}, {@code NOT LIKE},
+     *                  {@code ILIKE} or {@code NOT ILIKE}; case and whitespace are normalized
      * @param value     the value to compare against
      * @return the new predicate
+     * @throws NullPointerException     if {@code operator} is null
+     * @throws IllegalArgumentException if {@code operator} is not allowed
      */
     public static HavingClause basic(WhereType connector,
                                      String column, String operator, Object value) {
-        return new HavingClause(connector, Kind.BASIC, column, operator, value, null);
+        return new HavingClause(connector, Kind.BASIC, column,
+                SqlValidation.requireValueOperator(operator), value, null);
     }
 
     /**

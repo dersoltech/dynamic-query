@@ -15,6 +15,7 @@
  */
 package com.dersoltech.dynamicquery.util;
 
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -22,12 +23,21 @@ import java.util.regex.Pattern;
 /**
  * Validates SQL fragments that are written into a statement as-is rather
  * than bound as parameters.
+ *
+ * <p>These checks stop a fragment from carrying anything other than what it
+ * claims to be, which prevents SQL injection through it. They do not stop a
+ * valid name from pointing at a column the caller did not intend, so
+ * untrusted names should still be allow-listed.
  */
 public final class SqlValidation {
 
     /** Operators that compare two scalar expressions. */
     private static final Set<String> COMPARISON_OPERATORS =
             Set.of("=", "<>", "!=", "<", "<=", ">", ">=");
+
+    /** Operators allowed between a column and a bound value. */
+    private static final Set<String> VALUE_OPERATORS = Set.of(
+            "=", "<>", "!=", "<", "<=", ">", ">=", "LIKE", "NOT LIKE", "ILIKE", "NOT ILIKE");
 
     /**
      * One identifier part: unquoted (letters, digits, {@code _}, {@code $};
@@ -44,6 +54,8 @@ public final class SqlValidation {
     /** One or more parts separated by dots, e.g. {@code schema.table.column}. */
     private static final Pattern COLUMN_REFERENCE =
             Pattern.compile(PART + "(?:\\." + PART + ")*");
+
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private SqlValidation() {}
 
@@ -82,6 +94,29 @@ public final class SqlValidation {
         if (!COMPARISON_OPERATORS.contains(op)) {
             throw new IllegalArgumentException("Unsupported comparison operator: '" + operator
                     + "' (expected one of =, <>, !=, <, <=, >, >=)");
+        }
+        return op;
+    }
+
+    /**
+     * Checks that {@code operator} can sit between a column and a bound
+     * value: one of {@code = <> != < <= > >=}, {@code LIKE},
+     * {@code NOT LIKE}, {@code ILIKE} or {@code NOT ILIKE}. Keywords are
+     * case-insensitive; surrounding whitespace is ignored and inner
+     * whitespace may be any run of spaces.
+     *
+     * @param operator the operator to check
+     * @return the operator, upper-cased with whitespace normalized
+     * @throws NullPointerException     if {@code operator} is null
+     * @throws IllegalArgumentException if {@code operator} is not allowed
+     */
+    public static String requireValueOperator(String operator) {
+        Objects.requireNonNull(operator, "operator");
+        String op = WHITESPACE.matcher(operator.strip()).replaceAll(" ").toUpperCase(Locale.ROOT);
+        if (!VALUE_OPERATORS.contains(op)) {
+            throw new IllegalArgumentException("Unsupported operator: '" + operator
+                    + "' (expected one of =, <>, !=, <, <=, >, >=, LIKE, NOT LIKE, ILIKE,"
+                    + " NOT ILIKE; use whereRaw / havingRaw for anything else)");
         }
         return op;
     }

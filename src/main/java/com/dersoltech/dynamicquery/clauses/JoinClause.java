@@ -16,6 +16,9 @@
 package com.dersoltech.dynamicquery.clauses;
 
 import com.dersoltech.dynamicquery.enums.JoinType;
+import com.dersoltech.dynamicquery.util.SqlValidation;
+
+import java.util.Objects;
 
 /**
  * Represents a single JOIN clause.
@@ -50,20 +53,36 @@ public final class JoinClause {
     /**
      * Constructs a join that optionally carries a soft-delete column.
      *
+     * <p>The table and columns are written into the SQL as given. The
+     * operator is validated: it must be one of {@code = <> != < <= > >=}.
+     * A {@link JoinType#CROSS} join takes no ON condition, so its
+     * {@code operator} must be {@code null}.
+     *
      * @param type             the join type
      * @param table            the table to join
      * @param first            the left-hand column of the ON condition
      * @param operator         the ON condition operator, e.g. {@code =}
      * @param second           the right-hand column of the ON condition
      * @param softDeleteColumn the joined table's soft-delete column, or {@code null} for none
+     * @throws NullPointerException     if {@code type} is null, or {@code operator} is null
+     *                                  for a non-CROSS join
+     * @throws IllegalArgumentException if {@code operator} is not allowed, or is given
+     *                                  for a CROSS join
      */
     public JoinClause(JoinType type, String table,
                       String first, String operator, String second,
                       String softDeleteColumn) {
-        this.type             = type;
+        this.type = Objects.requireNonNull(type, "type");
+        if (type == JoinType.CROSS) {
+            if (operator != null) {
+                throw new IllegalArgumentException("A CROSS JOIN takes no ON condition");
+            }
+            this.operator = null;
+        } else {
+            this.operator = SqlValidation.requireComparisonOperator(operator);
+        }
         this.table            = table;
         this.first            = first;
-        this.operator         = operator;
         this.second           = second;
         this.softDeleteColumn = softDeleteColumn;
     }

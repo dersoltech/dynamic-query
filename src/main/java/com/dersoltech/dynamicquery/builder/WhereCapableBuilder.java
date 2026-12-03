@@ -80,10 +80,19 @@ public abstract class WhereCapableBuilder<T extends WhereCapableBuilder<T>> {
     /**
      * {@code AND column operator value}
      *
-     * @param column the column name
+     * <p>The value is bound as a parameter and the column is written into
+     * the SQL as given. The operator is validated: it must be one of
+     * {@code = <> != < <= > >=}, {@code LIKE}, {@code NOT LIKE},
+     * {@code ILIKE} or {@code NOT ILIKE}. Keywords are case-insensitive and
+     * upper-cased in the output. For any other operator, use
+     * {@link #whereRaw(String)}.
+     *
+     * @param column the column name or expression
      * @param operator the comparison operator, e.g. {@code >}
      * @param value the value to compare against
      * @return this builder
+     * @throws NullPointerException     if {@code operator} is null
+     * @throws IllegalArgumentException if {@code operator} is not allowed
      */
     public T where(String column, String operator, Object value) {
         wheres.add(WhereClause.basic(WhereType.AND, column, operator, value));
@@ -108,6 +117,9 @@ public abstract class WhereCapableBuilder<T extends WhereCapableBuilder<T>> {
      * @param operator the comparison operator, e.g. {@code >}
      * @param value the value to compare against
      * @return this builder
+     * @throws NullPointerException     if {@code operator} is null
+     * @throws IllegalArgumentException if {@code operator} is not allowed
+     * @see #where(String, String, Object)
      */
     public T orWhere(String column, String operator, Object value) {
         wheres.add(WhereClause.basic(WhereType.OR, column, operator, value));

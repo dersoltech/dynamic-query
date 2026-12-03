@@ -174,11 +174,17 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
     /**
      * Adds a {@code INNER JOIN} clause for the given table.
      *
+     * <p>The table and columns are written into the SQL as given. The
+     * operator is validated: it must be one of {@code = <> != < <= > >=}.
+     * This applies to every join method.
+     *
      * @param joinTable the table to join
      * @param first     the left-hand column of the ON condition
-     * @param operator  the ON condition operator, e.g. {@code =}
+     * @param operator  the ON condition operator: one of {@code = <> != < <= > >=}
      * @param second    the right-hand column of the ON condition
      * @return this builder
+     * @throws NullPointerException     if {@code operator} is null
+     * @throws IllegalArgumentException if {@code operator} is not allowed
      */
     public QueryBuilder join(String joinTable,
                              String first, String operator, String second) {
@@ -191,9 +197,12 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
      *
      * @param joinTable the table to join
      * @param first     the left-hand column of the ON condition
-     * @param operator  the ON condition operator, e.g. {@code =}
+     * @param operator  the ON condition operator: one of {@code = <> != < <= > >=}
      * @param second    the right-hand column of the ON condition
      * @return this builder
+     * @throws NullPointerException     if {@code operator} is null
+     * @throws IllegalArgumentException if {@code operator} is not allowed
+     * @see #join(String, String, String, String)
      */
     public QueryBuilder leftJoin(String joinTable,
                                  String first, String operator, String second) {
@@ -206,9 +215,12 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
      *
      * @param joinTable the table to join
      * @param first     the left-hand column of the ON condition
-     * @param operator  the ON condition operator, e.g. {@code =}
+     * @param operator  the ON condition operator: one of {@code = <> != < <= > >=}
      * @param second    the right-hand column of the ON condition
      * @return this builder
+     * @throws NullPointerException     if {@code operator} is null
+     * @throws IllegalArgumentException if {@code operator} is not allowed
+     * @see #join(String, String, String, String)
      */
     public QueryBuilder rightJoin(String joinTable,
                                   String first, String operator, String second) {
@@ -234,10 +246,13 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
      *
      * @param modelClass a class annotated with {@code @Model}
      * @param first      the left-hand column of the ON condition
-     * @param operator   the ON condition operator, e.g. {@code =}
+     * @param operator   the ON condition operator: one of {@code = <> != < <= > >=}
      * @param second     the right-hand column of the ON condition
      * @return this builder
-     * @throws IllegalArgumentException if the class lacks a {@code @Model} annotation
+     * @throws IllegalArgumentException if the class lacks a {@code @Model} annotation,
+     *                                  or {@code operator} is not allowed
+     * @throws NullPointerException     if {@code operator} is null
+     * @see #join(String, String, String, String)
      */
     public QueryBuilder join(Class<?> modelClass,
                              String first, String operator, String second) {
@@ -252,10 +267,13 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
      *
      * @param modelClass a class annotated with {@code @Model}
      * @param first      the left-hand column of the ON condition
-     * @param operator   the ON condition operator, e.g. {@code =}
+     * @param operator   the ON condition operator: one of {@code = <> != < <= > >=}
      * @param second     the right-hand column of the ON condition
      * @return this builder
-     * @throws IllegalArgumentException if the class lacks a {@code @Model} annotation
+     * @throws IllegalArgumentException if the class lacks a {@code @Model} annotation,
+     *                                  or {@code operator} is not allowed
+     * @throws NullPointerException     if {@code operator} is null
+     * @see #join(String, String, String, String)
      */
     public QueryBuilder leftJoin(Class<?> modelClass,
                                  String first, String operator, String second) {
@@ -270,10 +288,13 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
      *
      * @param modelClass a class annotated with {@code @Model}
      * @param first      the left-hand column of the ON condition
-     * @param operator   the ON condition operator, e.g. {@code =}
+     * @param operator   the ON condition operator: one of {@code = <> != < <= > >=}
      * @param second     the right-hand column of the ON condition
      * @return this builder
-     * @throws IllegalArgumentException if the class lacks a {@code @Model} annotation
+     * @throws IllegalArgumentException if the class lacks a {@code @Model} annotation,
+     *                                  or {@code operator} is not allowed
+     * @throws NullPointerException     if {@code operator} is null
+     * @see #join(String, String, String, String)
      */
     public QueryBuilder rightJoin(Class<?> modelClass,
                                   String first, String operator, String second) {
@@ -306,10 +327,18 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
     /**
      * Adds a {@code AND column operator value} HAVING predicate.
      *
+     * <p>The value is bound as a parameter and the column is written into
+     * the SQL as given. The operator is validated: it must be one of
+     * {@code = <> != < <= > >=}, {@code LIKE}, {@code NOT LIKE},
+     * {@code ILIKE} or {@code NOT ILIKE}. For any other operator, use
+     * {@link #havingRaw(String)}.
+     *
      * @param column   the column or aggregate expression, e.g. {@code COUNT(*)}
      * @param operator the comparison operator, e.g. {@code >}
      * @param value    the value to compare against
      * @return this builder
+     * @throws NullPointerException     if {@code operator} is null
+     * @throws IllegalArgumentException if {@code operator} is not allowed
      */
     public QueryBuilder having(String column, String operator, Object value) {
         havings.add(HavingClause.basic(WhereType.AND, column, operator, value));
@@ -323,6 +352,9 @@ public class QueryBuilder extends WhereCapableBuilder<QueryBuilder> {
      * @param operator the comparison operator, e.g. {@code >}
      * @param value    the value to compare against
      * @return this builder
+     * @throws NullPointerException     if {@code operator} is null
+     * @throws IllegalArgumentException if {@code operator} is not allowed
+     * @see #having(String, String, Object)
      */
     public QueryBuilder orHaving(String column, String operator, Object value) {
         havings.add(HavingClause.basic(WhereType.OR, column, operator, value));

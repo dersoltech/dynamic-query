@@ -116,15 +116,22 @@ public final class WhereClause {
     /**
      * Creates a {@code column operator value} predicate.
      *
+     * <p>The column is written into the SQL as given. The operator is
+     * validated with {@link SqlValidation#requireValueOperator(String)}.
+     *
      * @param connector how this predicate joins the previous one
-     * @param column    the column name
-     * @param operator  the comparison operator, e.g. {@code =}
+     * @param column    the column name or expression
+     * @param operator  one of {@code = <> != < <= > >=}, {@code LIKE}, {@code NOT LIKE},
+     *                  {@code ILIKE} or {@code NOT ILIKE}; case and whitespace are normalized
      * @param value     the value to compare against
      * @return the new predicate
+     * @throws NullPointerException     if {@code operator} is null
+     * @throws IllegalArgumentException if {@code operator} is not allowed
      */
     public static WhereClause basic(WhereType connector,
                                     String column, String operator, Object value) {
-        return new WhereClause(connector, Kind.BASIC, column, operator, value, null, null, null, null);
+        return new WhereClause(connector, Kind.BASIC, column,
+                SqlValidation.requireValueOperator(operator), value, null, null, null, null);
     }
 
     /**

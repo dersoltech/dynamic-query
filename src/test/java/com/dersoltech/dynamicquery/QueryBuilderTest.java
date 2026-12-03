@@ -1750,4 +1750,106 @@ class QueryBuilderTest {
         assertEquals("DELETE FROM sessions WHERE expires_at <= last_seen",
                 DynamicQuery.delete("sessions").whereColumn("expires_at", "<=", "last_seen").sql());
     }
+
+    // -------------------------------------------------------------------------
+    // Operator validation in where, having and joins
+    // -------------------------------------------------------------------------
+
+    @Test
+    void where_acceptsAllowedOperators_normalizingKeywords() {
+        ParameterizedQuery pq = DynamicQuery.table("users")
+                .where("age", " >= ", 18)
+                .where("name", "like", "a%")
+                .orWhere("name", "not   Like", "b%")
+                .where("email", "ILIKE", "%@x.com")
+                .where("nick", "not ilike", "z%")
+                .where("id", "!=", 0)
+                .parameterizedSql();
+        assertEquals("SELECT * FROM users WHERE age >= ? AND name LIKE ? OR name NOT LIKE ?"
+                + " AND email ILIKE ? AND nick NOT ILIKE ? AND id != ?", pq.sql());
+        assertEquals(List.of(18, "a%", "b%", "%@x.com", "z%", 0), pq.parameters());
+    }
+
+    @Test
+    void where_rejectsUnsupportedOperators_leavingBuilderUnchanged() {
+        QueryBuilder q = DynamicQuery.table("t").where("x", 1);
+        for (String op : List.of("", "IN", "IS", "IS NOT", "==", "<=>", "= ? OR 1 =", "=;", "LIKE;",
+                "NOTLIKE", "BETWEEN", "--")) {
+            assertThrows(IllegalArgumentException.class, () -> q.where("a", op, 1), op);
+            assertThrows(IllegalArgumentException.class, () -> q.orWhere("a", op, 1), op);
+        }
+        assertThrows(NullPointerException.class, () -> q.where("a", null, 1));
+        assertEquals("SELECT * FROM t WHERE x = 1", q.sql());
+    }
+
+    @Test
+    void whereAndHaving_columnExpressionsPassThroughUnchanged() {
+        ParameterizedQuery pq = DynamicQuery.table("studies")
+                .select("patient_id", "GROUP_CONCAT(DISTINCT modality ORDER BY modality SEPARATOR ',')")
+                .where("LOWER(description)", "like", "%chest%")
+                .whereIn("COALESCE(site_id, 0)", List.of(1, 2))
+                .groupBy("patient_id")
+                .having("GROUP_CONCAT(modality SEPARATOR ',')", "<>", "CT")
+                .orHaving("COUNT(*) + SUM(series_count)", ">", 10)
+                .parameterizedSql();
+        assertEquals("SELECT patient_id, GROUP_CONCAT(DISTINCT modality ORDER BY modality SEPARATOR ',')"
+                + " FROM studies WHERE LOWER(description) LIKE ? AND COALESCE(site_id, 0) IN (?, ?)"
+                + " GROUP BY patient_id HAVING GROUP_CONCAT(modality SEPARATOR ',') <> ?"
+                + " OR COUNT(*) + SUM(series_count) > ?", pq.sql());
+        assertEquals(List.of("%chest%", 1, 2, "CT", 10), pq.parameters());
+    }
+
+    @Test
+    void having_acceptsAllowedOperators_rejectsOthers() {
+        assertEquals("SELECT * FROM t HAVING COUNT(*) >= 2 OR MAX(name) NOT LIKE 'a%'",
+                DynamicQuery.table("t")
+                        .having("COUNT(*)", ">=", 2)
+                        .orHaving("MAX(name)", "not like", "a%")
+                        .sql());
+        for (String op : List.of("", "IN", "IS", "> 0 OR 1 >", "BETWEEN", ">;")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> DynamicQuery.table("t").having("COUNT(*)", op, 1), op);
+            assertThrows(IllegalArgumentException.class,
+                    () -> DynamicQuery.table("t").orHaving("COUNT(*)", op, 1), op);
+        }
+        assertThrows(NullPointerException.class,
+                () -> DynamicQuery.table("t").having("COUNT(*)", null, 1));
+        assertEquals("SELECT * FROM t HAVING COUNT(*) BETWEEN 1 AND 5",
+                DynamicQuery.table("t").havingRaw("COUNT(*) BETWEEN 1 AND 5").sql());
+    }
+
+    @Test
+    void join_acceptsComparisonOperators_andPassesNamesThrough() {
+        assertEquals("SELECT * FROM users u INNER JOIN orders o ON u.id = o.user_id"
+                        + " LEFT JOIN app.items i ON o.id <> i.order_id"
+                        + " RIGHT JOIN refunds r ON o.total >= r.amount"
+                        + " CROSS JOIN regions",
+                DynamicQuery.table("users u")
+                        .join("orders o", "u.id", " = ", "o.user_id")
+                        .leftJoin("app.items i", "o.id", "<>", "i.order_id")
+                        .rightJoin("refunds r", "o.total", ">=", "r.amount")
+                        .crossJoin("regions")
+                        .sql());
+    }
+
+    @Test
+    void join_rejectsUnsupportedOperators() {
+        for (String op : List.of("", "LIKE", "= o.uid OR 1", "==", "=;", "IN")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> DynamicQuery.table("u").join("o", "u.id", op, "o.uid"), op);
+            assertThrows(IllegalArgumentException.class,
+                    () -> DynamicQuery.table("u").leftJoin("o", "u.id", op, "o.uid"), op);
+            assertThrows(IllegalArgumentException.class,
+                    () -> DynamicQuery.table("u").rightJoin(SoftOrder.class, "u.id", op, "o.uid"), op);
+        }
+        assertThrows(NullPointerException.class,
+                () -> DynamicQuery.table("u").join("o", "u.id", null, "o.uid"));
+    }
+
+    @Test
+    void joinClause_crossJoinRejectsOperator() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new com.dersoltech.dynamicquery.clauses.JoinClause(
+                        com.dersoltech.dynamicquery.enums.JoinType.CROSS, "o", "u.id", "=", "o.uid"));
+    }
 }

@@ -258,12 +258,17 @@ string-based joins never add it.
 
 ## Things to know
 
-- **Identifiers are not escaped.** Table names, column names, operators, and raw fragments
-  (`whereRaw`, `havingRaw`, `select(...)`) are written into the SQL as given. Never pass untrusted
-  input as an identifier or raw fragment; validate or allow-list it first. The exception is
-  `whereColumn` / `orWhereColumn`, which reject anything other than a plain (optionally qualified or
-  quoted) column reference and the operators `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`. That stops
-  injection, but a valid name can still point at any column, so allow-list untrusted names anyway.
+- **Identifiers are not escaped.** Table names, column names (including expressions such as
+  `GROUP_CONCAT(...)`), and raw fragments (`whereRaw`, `havingRaw`, `select(...)`) are written into
+  the SQL as given. Never pass untrusted input as an identifier or raw fragment; validate or
+  allow-list it first.
+- **Operators are validated.** `where` / `orWhere` and `having` / `orHaving` accept `=`, `<>`, `!=`,
+  `<`, `<=`, `>`, `>=`, `LIKE`, `NOT LIKE`, `ILIKE`, and `NOT ILIKE` (case-insensitive, upper-cased
+  in the output). Join operators are limited to the comparisons. Anything else throws
+  `IllegalArgumentException`; use `whereRaw` / `havingRaw` for other operators such as `BETWEEN`.
+- **`whereColumn` / `orWhereColumn` also validate both columns**, rejecting anything other than a
+  plain (optionally qualified or quoted) column reference. That stops injection, but a valid name
+  can still point at any column, so allow-list untrusted names anyway.
 - **Prefer `parameterizedSql()`.** `sql()` inlines literals (escaping single quotes) and is intended
   for logging, debugging, and tests. `LIMIT` and `OFFSET` are always emitted as literals.
 - **`sql()` does not escape backslashes.** MySQL and MariaDB treat `\` inside string literals as an
